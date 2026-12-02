@@ -1,0 +1,72 @@
+[
+  {
+    "id": "sample_01_clean_urdu_prose",
+    "tier": "knowledge",
+    "expected_pass": true,
+    "description": "Clean Urdu educational prose with high script purity.",
+    "text": "اردو زبان جنوبی ایشیا کی اہم ترین ادبی اور علمی زبانوں میں شمار ہوتی ہے۔ صدیوں کے دوران اس زبان نے شاعری، نثر، تاریخ اور سائنس کے شعبوں میں گراں قدر ذخیرہ جمع کیا ہے جو آج بھی مطالعہ اور تحقیق کے لیے بنیادی حیثیت رکھتا ہے۔"
+  },
+  {
+    "id": "sample_02_arabic_keyboard_leakage",
+    "tier": "web_refined",
+    "expected_pass": true,
+    "description": "Messy Arabic-keyboard Urdu (ك، ي، ه، ة، BOM, stray spaces before punctuation) normalized to Urdu Nastaliq.",
+    "text": "\ufeffپاکستان اور برصغير كي تاريخ ميں ادب اور تعليم كا كردار بہت اہم رها هے ۔ قديم دور ميں علماء نے علمي موضوعات پر بغير كسي ركاوٹ كے تحريريں لكھيں , جن سے نئي نسلوں نے فائده اٹھايا ؟"
+  },
+  {
+    "id": "sample_03_aspirated_and_bari_yeh",
+    "tier": "heritage",
+    "expected_pass": true,
+    "description": "Aspirated consonants using Do-Chashmee Heh (ھ) and Bari Yeh (ے) must stay 100% preserved.",
+    "text": "صبح سویرے بھائی گھر سے باہر نکلے اور ٹھنڈی ہوا میں کھیتوں کی طرف چل دیے۔ اچھے دوستوں کے ساتھ بیٹھ کر انہوں نے پرانے قصے سنے، پھر سب لڑکے ہنسی خوشی واپس لوٹ آئے اور کھانا کھایا۔"
+  },
+  {
+    "id": "sample_04_zwnj_and_invisibles",
+    "tier": "web_refined",
+    "expected_pass": true,
+    "description": "Valid inner-word ZWNJ preserved (خوب‌صورت، می‌ں، آسمان‌تلے) while stray ZWNJ, ZWJ, soft hyphen, and bidi marks are stripped.",
+    "text": "\u200e\u200cخوب\u200cصورت باغ میں\u200d پرندے آسمان\u200c\u200cتلے چہچہا رہے تھے\u00ad۔ شاعر نے اپنے\u200f کلام میں\u200c زندگی کی حقیقتوں کو بڑے سادہ اور دلکش انداز میں بیان کیا ہے تاکہ ہر قاری اسے آسانی سے سمجھ سکے\u200c۔"
+  },
+  {
+    "id": "sample_05_heritage_diacritics_and_presentation",
+    "tier": "heritage",
+    "expected_pass": true,
+    "description": "Authentic diacritics (aerab) and Arabic Presentation Forms (ﷲ، ﮎ، ﯼ) in classical prose.",
+    "text": "بِسْمِ ﷲِ الرَّحْمٰنِ الرَّحِیْمِ۔ عِلْم و اَدَب کِی دُنیا مِیْں ﮎلامِ مَوزُوں اَور نَثرِ لَطِیْف ﯼہ سَب زَبان کَے حُسن کو نِکھارتے ہَیں، اور قَارِی کَے دِل مِیْں اَثَر پَیدا کرتے ہَیں۔"
+  },
+  {
+    "id": "sample_06_pii_redaction_preserve_dates",
+    "tier": "web_refined",
+    "expected_pass": true,
+    "description": "Redacts fake email, phone, CNIC, and IPv4 while preserving historical year 1947 and ISO date 2026-12-03.",
+    "text": "مزید معلومات کے لیے user@example.com پر ای میل کریں یا 0300-1234567 پر رابطہ کریں۔ درخواست فارم میں شناختی کارڈ نمبر 35202-1234567-1 اور سرور پتہ 203.0.113.5 درج نہ کریں۔ واضح رہے کہ 1947 کی تاریخ اور 2026-12-03 کی رپورٹ محفوظ رہنی چاہیے۔"
+  },
+  {
+    "id": "sample_07_boilerplate_stripping",
+    "tier": "web_refined",
+    "expected_pass": true,
+    "description": "Strips standalone web boilerplate lines while keeping the main Urdu article intact.",
+    "text": "Read more\nتاریخی کتب خانوں کی حفاظت کے لیے جدید ڈیجیٹل طریقے اپنائے جا رہے ہیں تاکہ نایاب مخطوطات کو محفوظ بنایا جا سکے۔ اس مقصد کے لیے ماہرین مختلف اداروں کے ساتھ مل کر کام کر رہے ہیں۔\nمزید پڑھیں\nشیئر کریں\nتمام حقوق محفوظ ہیں"
+  },
+  {
+    "id": "sample_08_pure_arabic_rejected",
+    "tier": "web_refined",
+    "expected_pass": false,
+    "description": "Pure Arabic paragraph must be rejected by language discrimination filter.",
+    "text": "تُعد اللغة العربية من أقدم اللغات السامية التي ما زالت حية حتى يومنا هذا، وقد أسهمت في نقل العلوم والفلسفة والآداب عبر العصور، وذلك بفضل التراث العلمي الذي حفظته المكتبات الكبرى في العالم الإسلامي."
+  },
+  {
+    "id": "sample_09_pure_persian_rejected",
+    "tier": "web_refined",
+    "expected_pass": false,
+    "description": "Pure Persian paragraph must be rejected by language discrimination filter.",
+    "text": "زبان فارسی یکی از زبان‌های کهن و غنی جهان است که در طول تاریخ آثار ادبی و علمی فراوانی به این زبان نوشته شده است. بسیاری از شاعران بزرگ برای بیان اندیشه‌های خود از این زبان استفاده کرده‌اند."
+  },
+  {
+    "id": "sample_10_spam_repeated_lines_rejected",
+    "tier": "web_refined",
+    "expected_pass": false,
+    "description": "High-repetition spam document must be rejected.",
+    "text": "یہ ایک اشتہاری جملہ ہے جو بار بار دہرایا جا رہا ہے۔\nیہ ایک اشتہاری جملہ ہے جو بار بار دہرایا جا رہا ہے۔\nیہ ایک اشتہاری جملہ ہے جو بار بار دہرایا جا رہا ہے۔\nیہ ایک اشتہاری جملہ ہے جو بار بار دہرایا جا رہا ہے۔\nیہ ایک منفرد سطر ہے۔"
+  }
+]

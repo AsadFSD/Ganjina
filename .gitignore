@@ -1,0 +1,51 @@
+# Secrets & Credentials (never commit)
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.p12
+*secret*
+*token*
+*credential*
+.netrc
+hf_token*
+
+# Large Data & Model Artifacts (never commit to Git)
+*.parquet
+*.arrow
+*.jsonl
+*.jsonl.*
+*.csv
+*.tsv
+*.zst
+*.gz
+*.bz2
+*.tar
+*.zip
+*.bin
+*.pt
+*.safetensors
+*.onnx
+data/
+raw/
+artifacts/
+tmp/
+
+# Keep small auditable samples explicitly allowed under Context/Samples/
+!Context/Samples/
+!Context/Samples/*.txt
+!Context/Samples/*.md
+!Context/Samples/*.json
+
+# Python / Notebook / Editor / OS Clutter
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

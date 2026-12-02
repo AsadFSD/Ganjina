@@ -1,0 +1,14 @@
+Okay i want to create a dataset For urdu language that i can make a public repo:
+Goals for this project:
+1. Ensure it is good enough to be recognized by everyone
+2. It is large enough to be used for Ai training
+3. It should be Unique and a step forward for preservation of our language
+4. It should be stored on hugging Face or any dataset that can help me earn recognition.
+
+
+Steps and suggestions
+- Sops:
+1. Always store whatever you do in an organized folder in Context subfolders
+2. Plan everything and ask before doing any changes
+3. Ensure everything is not about churning code but efficient towards achieving our Goals
+4. Record everything, about we do in md in Records in simple words(not layman but human readable)
