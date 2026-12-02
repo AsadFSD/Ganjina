@@ -109,6 +109,25 @@ def resolve_wikimedia_config(dataset_id: str, fallback: str) -> str:
     return fallback
 
 
+def _extract_text_and_title(item: dict[str, Any]) -> tuple[str, str]:
+    """Extract text and title across heterogeneous dataset column conventions."""
+    raw_text = ""
+    for key in ("text", "content", "poem", "ghazal", "poetry", "Content", "Poem", "Text"):
+        val = item.get(key)
+        if val:
+            raw_text = str(val)
+            break
+
+    title = ""
+    for key in ("title", "Title", "poet", "Poet"):
+        val = item.get(key)
+        if val:
+            title = str(val).strip()
+            break
+
+    return raw_text, title
+
+
 def curate_records(
     raw_items: Iterable[dict[str, Any]],
     source_name: str,
@@ -141,8 +160,7 @@ def curate_records(
             break
         total_seen += 1
 
-        raw_text = str(item.get("text", "") or "")
-        title = str(item.get("title", "") or "").strip()
+        raw_text, title = _extract_text_and_title(item)
         if title and not raw_text.lstrip().startswith(title):
             raw_text = f"{title}\n\n{raw_text}" if raw_text else title
 
@@ -286,11 +304,16 @@ def upload_shards_to_hub(
         print(f"Uploaded -> {repo_id}:{path_in_repo}")
 
 
-def _iter_wikimedia_stream(dataset_id: str, config_name: str) -> Iterator[dict[str, Any]]:
-    """Stream rows from a Wikimedia Hugging Face dataset."""
+def _iter_wikimedia_stream(
+    dataset_id: str, config_name: str | None = None
+) -> Iterator[dict[str, Any]]:
+    """Stream rows from a Hugging Face dataset (with optional config name)."""
     from datasets import load_dataset  # Lazy cloud import
 
-    ds = load_dataset(dataset_id, config_name, split="train", streaming=True)
+    if config_name:
+        ds = load_dataset(dataset_id, config_name, split="train", streaming=True)
+    else:
+        ds = load_dataset(dataset_id, split="train", streaming=True)
     for row in ds:
         yield dict(row)
 
@@ -301,7 +324,7 @@ def _run_cli() -> None:
     )
     parser.add_argument(
         "--source",
-        choices=("urwiki", "urwikisource", "local_json"),
+        choices=("urwiki", "urdu_poetry", "local_json"),
         required=True,
         help="Upstream source to curate.",
     )
@@ -345,6 +368,7 @@ def _run_cli() -> None:
     )
     args = parser.parse_args()
 
+    min_chars: int | None = None
     if args.source == "local_json":
         if not args.input_file:
             parser.error("--input-file is required when --source local_json")
@@ -358,18 +382,18 @@ def _run_cli() -> None:
         default_is_permissive = True
         is_wiki = False
         tier_dir = "tier1_heritage"
-    elif args.source == "urwikisource":
-        config = resolve_wikimedia_config("wikimedia/wikisource", "20231201.ur")
-        print(f"Streaming wikimedia/wikisource ({config})...")
-        raw_items = _iter_wikimedia_stream("wikimedia/wikisource", config)
-        source_name = "urwikisource"
+    elif args.source == "urdu_poetry":
+        print("Streaming ReySajju742/Urdu-Poetry-Dataset...")
+        raw_items = _iter_wikimedia_stream("ReySajju742/Urdu-Poetry-Dataset")
+        source_name = "urdu_poetry"
         default_tier = "heritage"
-        default_register = "literary"
+        default_register = "poetry"
         default_domain = "literature"
         default_era = "classical"
-        default_license = "CC-BY-SA-4.0"
+        default_license = "unknown-open-hf"
         default_is_permissive = False
-        is_wiki = True
+        is_wiki = False
+        min_chars = 80
         tier_dir = "tier1_heritage"
     else:  # urwiki
         config = resolve_wikimedia_config("wikimedia/wikipedia", "20231101.ur")
@@ -395,6 +419,7 @@ def _run_cli() -> None:
         default_license=default_license,
         default_is_permissive=default_is_permissive,
         is_wiki=is_wiki,
+        min_chars=min_chars,
         max_docs=args.max_docs,
     )
 

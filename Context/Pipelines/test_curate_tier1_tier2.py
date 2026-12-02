@@ -106,6 +106,33 @@ class TestCurateTier1Tier2(unittest.TestCase):
             self.assertEqual(rec["script_purity"], 1.0)
             self.assertGreaterEqual(rec["char_count"], 150)
 
+    def test_extract_text_and_title_flexible_columns(self) -> None:
+        poetry_rows = [
+            {
+                "Title": "غزل",
+                "Content": (
+                    "دلِ ناداں تجھے ہوا کیا ہے\n"
+                    "آخر اس درد کی دوا کیا ہے\n"
+                    "ہم ہیں مشتاق اور وہ بیزار\n"
+                    "یا الٰہی یہ ماجرا کیا ہے"
+                ),
+            }
+        ]
+        records, summary = curate_records(
+            raw_items=poetry_rows,
+            source_name="urdu_poetry",
+            default_tier="heritage",
+            default_register="poetry",
+            default_domain="literature",
+            default_era="classical",
+            default_license="unknown-open-hf",
+            default_is_permissive=False,
+            is_wiki=False,
+            min_chars=80,
+        )
+        self.assertEqual(summary.total_passed, 1)
+        self.assertTrue(records[0]["text"].startswith("غزل"))
+
 
 if __name__ == "__main__":
     unittest.main()
