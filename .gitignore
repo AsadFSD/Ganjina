@@ -1,3 +1,14 @@
+# Internal Planning, Records & Notes (local-only, never push)
+Context/context.txt
+Context/Planning/
+Context/Records/
+Context/Release/
+Context/Standards/
+Context/Pipelines/*.md
+Context/Pipelines/*.ipynb
+Context/Pipelines/.gitkeep
+Context/Samples/.gitkeep
+
 # Secrets & Credentials (never commit)
 .env
 .env.*
@@ -32,10 +43,8 @@ raw/
 artifacts/
 tmp/
 
-# Keep small auditable samples explicitly allowed under Context/Samples/
+# Keep small runnable/auditable JSON samples allowed under Context/Samples/
 !Context/Samples/
-!Context/Samples/*.txt
-!Context/Samples/*.md
 !Context/Samples/*.json
 
 # Python / Notebook / Editor / OS Clutter

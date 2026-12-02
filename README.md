@@ -32,7 +32,7 @@ Every row carries explicit `source`, `license`, and `is_permissive` metadata so 
 
 ## Ganjina Urdu Standard (`v1.0`)
 
-Defined in [Context/Standards/urdu-text-standard-v1.md](Context/Standards/urdu-text-standard-v1.md) and implemented in [Context/Pipelines/ganjina_normalizer.py](Context/Pipelines/ganjina_normalizer.py):
+Implemented in [Context/Pipelines/ganjina_normalizer.py](Context/Pipelines/ganjina_normalizer.py):
 
 - **Canonical Urdu Codepoints:** Maps Arabic `ك` (`U+0643`) → `ک` (`U+06A9`), `ي`/`ى` (`U+064A`/`U+0649`) → `ی` (`U+06CC`), `ه` (`U+0647`) → `ہ` (`U+06C1`), `ة` (`U+0629`) → `ۃ` (`U+06C3`), `ۀ` (`U+06C0`) → `ۂ` (`U+06C2`), while **strictly preserving** Urdu Bari Yeh `ے` (`U+06D2`) and Do-Chashmee Heh `ھ` (`U+06BE`) for aspirated consonants (`بھ`, `پھ`, `تھ`, `ٹھ`, `جھ`, `چھ`, `دھ`, `ڈھ`, `کھ`, `گھ`).
 - **ZWNJ & Invisible Hygiene:** Strips BOM, soft hyphens, stray bidi marks, and ZWJ while preserving valid inner-word ZWNJ (`U+200C`) boundaries.
@@ -80,12 +80,8 @@ if result.passed:
 ├── LICENSE
 ├── README.md
 └── Context/
-    ├── Planning/      # Project charter & audited source/license registry
-    ├── Standards/     # Ganjina Urdu Standard v1.0 & Parquet schema
-    ├── Pipelines/     # Lean curation, normalization & test scripts
-    ├── Samples/       # Auditable before/after test cases
-    ├── Release/       # Hugging Face Dataset Card & technical report drafts
-    └── Records/       # Chronological human-readable engineering logs
+    ├── Pipelines/     # Normalization, Tier 1-3 curation, HF publisher & unit tests
+    └── Samples/       # Runnable audit samples & Tier 1 CC0 idioms seed
 ```
 
 ---
