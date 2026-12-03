@@ -115,6 +115,8 @@ class TestTier3AndCard(unittest.TestCase):
         self.assertIn("150,200", md)
         self.assertIn("@misc{ganjina_urdu_2026", md)
 
+        self.assertIn("Asad (Asadbuilds)", md)
+
         benchmark = {
             "docs_sampled": 2000,
             "docs_modified_pct": 64.5,
@@ -129,7 +131,7 @@ class TestTier3AndCard(unittest.TestCase):
             "total_tokens_saved": 120000,
         }
         md_bench = render_dataset_card(stats, repo_id="Asadbuilds/GanjinaUrdu", benchmark=benchmark)
-        self.assertIn("Empirical Impact & Tokenizer Fertility", md_bench)
+        self.assertIn("Normalization and Tokenizer Benchmark", md_bench)
         self.assertIn("42,100", md_bench)
         self.assertIn("13.62%", md_bench)
 

@@ -163,20 +163,20 @@ def render_dataset_card(
         benchmark_section = f"""
 ---
 
-## Standard v{STANDARD_VERSION} Empirical Impact & Tokenizer Fertility
+## Normalization and Tokenizer Benchmark
 
 Measured on **{benchmark.get('docs_sampled', 0):,}** raw Urdu web documents (`HuggingFaceFW/fineweb-2`, `urd_Arab`):
 
 | Metric | Measured Result |
 | :--- | ---: |
-| Documents Cleaned / Canonicalized | **{benchmark.get('docs_modified_pct', 0.0):.2f}%** |
-| Arabic / Persian Codepoints Fixed (`U+0643`, `U+064A`, `U+0649`, `U+0647`, `U+0629`, `U+06C0`) | **{benchmark.get('arabic_codepoints_fixed', 0):,}** |
-| Invisible Control / Bidi / ZWJ Characters Stripped | **{benchmark.get('invisibles_stripped', 0):,}** |
-| PII Patterns Redacted (`[EMAIL]`, `[PHONE]`, `[CNIC]`, `[IP]`) | **{benchmark.get('pii_redactions', 0):,}** |
-| Mean Script Purity After Normalization | **{benchmark.get('mean_script_purity_after', 0.0):.4f}** |
-| Tokenizer (`{benchmark.get('tokenizer_id', 'N/A')}`) Tokens/Word Before | **{benchmark.get('tokens_per_word_before', 0.0):.4f}** |
-| Tokenizer (`{benchmark.get('tokenizer_id', 'N/A')}`) Tokens/Word After | **{benchmark.get('tokens_per_word_after', 0.0):.4f}** |
-| Net Token Fertility Reduction | **{benchmark.get('token_reduction_pct', 0.0):.2f}%** ({benchmark.get('total_tokens_saved', 0):,} tokens saved) |
+| Documents cleaned | **{benchmark.get('docs_modified_pct', 0.0):.2f}%** |
+| Non-Urdu Arabic/Persian letters fixed | **{benchmark.get('arabic_codepoints_fixed', 0):,}** |
+| Invisible characters stripped | **{benchmark.get('invisibles_stripped', 0):,}** |
+| PII items masked (`[EMAIL]`, `[PHONE]`, `[CNIC]`, `[IP]`) | **{benchmark.get('pii_redactions', 0):,}** |
+| Mean script purity after cleaning | **{benchmark.get('mean_script_purity_after', 0.0):.4f}** |
+| Tokenizer (`{benchmark.get('tokenizer_id', 'N/A')}`) tokens/word before | **{benchmark.get('tokens_per_word_before', 0.0):.4f}** |
+| Tokenizer (`{benchmark.get('tokenizer_id', 'N/A')}`) tokens/word after | **{benchmark.get('tokens_per_word_after', 0.0):.4f}** |
+| Token reduction | **{benchmark.get('token_reduction_pct', 0.0):.2f}%** ({benchmark.get('total_tokens_saved', 0):,} tokens saved) |
 """
 
     return f"""---
@@ -211,16 +211,15 @@ configs:
     path: data/tier3_web_refined/*.parquet
 ---
 
-# Ganjina-Urdu: An Open Standard Corpus for Urdu AI and Language Preservation
+# Ganjina-Urdu
 
-**Ganjina** (meaning "Treasure House") is a standardized, multi-tier Nastaliq Urdu (`urd_Arab`) dataset built to solve two gaps in Urdu NLP: noisy/inconsistent web corpora and the under-representation of authentic literary and idiomatic Urdu.
+A cleaned, deduplicated Nastaliq Urdu (`urd_Arab`) text dataset organized into three tiers for LLM training and language preservation.
 
-- **GitHub Specification & Pipelines:** https://github.com/AsadFSD/Ganjina
-- **Standard Version:** `v{STANDARD_VERSION}`
+- **Code and pipelines:** https://github.com/AsadFSD/Ganjina
 
 ---
 
-## Live Corpus Statistics
+## Dataset Summary
 
 | Tier | Documents | Words | Characters | Permissive Docs (`is_permissive=true`) | Mean Script Purity |
 | :--- | ---: | ---: | ---: | ---: | ---: |
@@ -228,48 +227,50 @@ configs:
 {quality_section}{benchmark_section}
 ---
 
-## Three-Tier Architecture & Usage
+## Tiers
 
-- **`heritage` (Tier 1):** Public-domain classical Urdu literature, historical prose, poetry, and curated Urdu idioms (*muhawaray*) & proverbs (*zarb-ul-amsal*). Authentic diacritics (*aerab*) preserved.
-- **`knowledge` (Tier 2):** Cleaned Urdu Wikipedia and open educational/public-domain knowledge texts with bot-stubs removed.
-- **`web_refined` (Tier 3):** Filtered, deduplicated, PII-redacted Urdu web text graded with a `0 to 5` quality score.
+- **`heritage` (Tier 1):** Public-domain Urdu idioms, proverbs, and classical poetry with original diacritics kept intact.
+- **`knowledge` (Tier 2):** Cleaned Urdu Wikipedia articles with short bot-stubs, reference footers, and wiki markup removed.
+- **`web_refined` (Tier 3):** Filtered, deduplicated, and PII-redacted Urdu web pages scored from `0 to 5` for text quality.
+
+## Quick Start
 
 ```python
 from datasets import load_dataset
 
-# Load the full corpus
+# Load all tiers
 ds = load_dataset("{repo_id}", split="train")
 
-# Load a specific tier
+# Load a single tier ("heritage", "knowledge", or "web_refined")
 heritage = load_dataset("{repo_id}", "heritage", split="train")
 
-# Filter for permissive-only licenses (CC0 / Public Domain / ODC-By)
+# Keep only permissive-licensed rows (CC0 / ODC-By / Public Domain)
 permissive = ds.filter(lambda x: x["is_permissive"])
 
-# Filter Tier 3 for high educational/linguistic quality (score >= 4)
+# Keep only higher-quality web/text rows (score >= 4)
 high_quality = ds.filter(lambda x: x["quality_score"] >= 4)
 ```
 
 ---
 
-## Ganjina Standard `v{STANDARD_VERSION}` Guarantees
+## How the Text Was Cleaned
 
-1. **Canonical Urdu Unicode:** Maps Arabic Kaf (`U+0643`) to Urdu Keheh (`U+06A9`), Arabic Yeh and Alef Maksura (`U+064A` / `U+0649`) to Urdu Yeh (`U+06CC`), Arabic Heh (`U+0647`) to Urdu Gol Heh (`U+06C1`), Teh Marbuta (`U+0629`) to Urdu Teh Marbuta Goal (`U+06C3`), and Heh with Yeh Above (`U+06C0`) to Urdu Heh Goal with Hamza (`U+06C2`), while strictly preserving Bari Yeh (`U+06D2`) and Do-Chashmee Heh (`U+06BE`) for aspirated consonants.
-2. **ZWNJ & Invisible Hygiene:** Strips BOM, soft hyphens, and stray bidi overrides while retaining valid inner-word ZWNJ (`U+200C`) boundaries.
-3. **Language Purity & Dedup:** Filters non-Urdu Arabic/Persian/regional leakage and computes diacritic-stripped `dedup_hash` keys.
-4. **PII Redaction:** Masks emails, phone numbers, Pakistani CNIC patterns, and IPv4 addresses prior to upload.
+- Unified mismatched Arabic and Persian characters into standard Urdu script while keeping Bari Yeh and aspirated Do-Chashmee Heh untouched.
+- Removed invisible control characters, stray directional marks, and trailing web/wiki boilerplate while keeping valid inner-word ZWNJ breaks.
+- Filtered out non-Urdu passages (Arabic, Persian, and high-repetition spam) and deduplicated rows using diacritic-stripped hashes.
+- Masked personal emails, phone numbers, CNIC numbers, and IP addresses.
 
 ---
 
-## Schema (`16` Columns)
+## Columns
 
 `id`, `text`, `tier`, `register`, `domain`, `era`, `source`, `license`, `is_permissive`, `script_purity`, `quality_score`, `char_count`, `word_count`, `dedup_hash`, `standard_version`, `ingested_at`.
 
 ---
 
-## Licensing & Ethics
+## Licensing
 
-Each row explicitly carries its verified upstream `license` and `is_permissive` flag. Code and normalization specifications are Apache-2.0. Pirated books, paywalled news scrapes, and unconsented personal social media dumps are excluded.
+Each row keeps its original upstream `license` label and an `is_permissive` flag so you can filter for permissive licenses in one step. The processing scripts in the GitHub repository are Apache-2.0.
 
 ---
 
@@ -277,11 +278,10 @@ Each row explicitly carries its verified upstream `license` and `is_permissive` 
 
 ```bibtex
 @misc{{ganjina_urdu_2026,
-  title        = {{Ganjina-Urdu: An Open Standard Corpus and Normalization Specification for Urdu AI and Language Preservation}},
-  author       = {{Ganjina Contributors}},
-  year         = {{2026}},
-  howpublished = {{\\url{{https://huggingface.co/datasets/{repo_id}}}}},
-  note         = {{Standard v{STANDARD_VERSION}}}
+  title  = {{Ganjina-Urdu: A Cleaned Multi-Tier Urdu Text Dataset}},
+  author = {{Asad (Asadbuilds)}},
+  year   = {{2026}},
+  url    = {{https://huggingface.co/datasets/{repo_id}}}
 }}
 ```
 """
