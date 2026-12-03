@@ -1,9 +1,9 @@
 """Ganjina Tier 3 (Refined Open Web) Streaming Curation & Quality-Scoring Pipeline.
 
-Streams open web Urdu corpora (HuggingFaceFW/fineweb-2 urd_Arab), applies
+Streams open web Urdu corpora (FineWeb-2 urd_Arab and MADLAD-400 ur), applies
 Ganjina Standard v1.0 normalization, PII redaction, two-stage deduplication,
-and deterministic 0-5 educational/linguistic quality scoring, then writes and
-uploads zstd Parquet shards directly to Hugging Face Hub.
+and either deterministic heuristic or Colab Pro GPU neural 0-5 quality scoring,
+then writes and uploads zstd Parquet shards directly to Hugging Face Hub.
 """
 
 from __future__ import annotations
@@ -34,13 +34,33 @@ from ganjina_normalizer import (  # noqa: E402
 _RE_URL = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 _RE_SENTENCE_END = re.compile(r"[۔؟!]")
 
+_POSITIVE_URDU_ANCHORS = [
+    "passage: اردو ادب اور لسانیات کی تاریخ میں نثر نگاری نے سادگی، روانی اور فکری گہرائی اختیار کی جس سے علمی اور سائنسی موضوعات کی تفہیم ممکن ہوئی۔",
+    "passage: سائنسی طریقہ کار میں مشاہدہ، تجربہ اور تجزیہ بنیادی حیثیت رکھتے ہیں تاکہ فطری قوانین کو درست انداز میں سمجھا جا سکے۔",
+    "passage: پاکستان اور جنوبی ایشیا کی تاریخ میں تعلیمی اداروں، کتب خانوں اور تحقیقی مراکز نے علم و دانش کے فروغ میں کلیدی کردار ادا کیا۔",
+    "passage: معیشت، زراعت اور جدید ٹیکنالوجی کے باہمی ربط کو سمجھنے کے لیے مستند اعداد و شمار اور منطقی استدلال نہایت ضروری ہے۔",
+    "passage: شاعری میں استعارہ، تشبیہ اور علامت انسانی احساسات و مشاہدات کو ایک منفرد جمالیاتی پیرائے میں بیان کرتے ہیں۔",
+    "passage: ماحولیاتی تحفظ اور صاف توانائی کے منصوبے آنے والی نسلوں کے لیے پائیدار مستقبل کی ضمانت فراہم کرتے ہیں۔",
+]
+
+_NEGATIVE_URDU_ANCHORS = [
+    "passage: یہاں کلک کریں ابھی خریدیں مفت آفر محدود وقت کے لیے ڈسکاؤنٹ کوڈ شیئر کریں سبسکرائب کریں۔",
+    "passage: بریکنگ نیوز وائرل ویڈیو دیکھ کر آپ حیران رہ جائیں گے مزید جاننے کے لیے نیچے لنک پر کلک کریں۔",
+    "passage: لاگ ان سائن اپ پاس ورڈ بھول گئے ہوم پیج پرائیویسی پالیسی شرائط و ضوابط تمام حقوق محفوظ ہیں۔",
+    "passage: آن لائن پیسے کمائیں گھر بیٹھے روزانہ ہزاروں روپے کمانے کا آسان طریقہ ابھی رجسٹر کریں۔",
+    "passage: قیمت رابطہ نمبر ایڈریس فون واٹس ایپ آرڈر بک کروائیں ہوم ڈیلیوری دستیاب ہے۔",
+    "passage: ٹیگز زمرہ جات متعلقہ پوسٹس اگلا صفحہ پچھلا صفحہ تبصرہ شائع کریں۔",
+]
+
 
 @dataclass
 class Tier3AuditSummary:
     """Aggregate audit metrics for a Tier 3 streaming run."""
 
     source: str
+    scorer: str = "heuristic"
     tier: str = "web_refined"
+    skipped_docs: int = 0
     total_seen: int = 0
     total_passed: int = 0
     exact_duplicates_dropped: int = 0
@@ -50,6 +70,7 @@ class Tier3AuditSummary:
     rejection_counts: dict[str, int] = field(default_factory=dict)
     quality_distribution: dict[str, int] = field(default_factory=dict)
     shards_written: int = 0
+    next_start_shard: int = 0
     total_chars: int = 0
     total_words: int = 0
     mean_script_purity: float = 0.0
@@ -94,16 +115,18 @@ def score_urdu_quality(
 
     sentence_marks = len(_RE_SENTENCE_END.findall(text))
     paragraphs = len([p for p in text.split("\n\n") if len(p.strip()) >= 60])
+    substantial_lines = len([l for l in non_empty_lines if len(l) >= 60])
+    has_multi_block_structure = paragraphs >= 2 or substantial_lines >= 3
 
     if (
-        word_count >= 220
-        and script_purity >= 0.97
-        and ttr >= 0.48
-        and urdu_marker_hits >= 15
+        word_count >= 200
+        and script_purity >= 0.96
+        and ttr >= 0.45
+        and urdu_marker_hits >= 12
         and sentence_marks >= 4
-        and paragraphs >= 2
+        and has_multi_block_structure
         and len(urls) == 0
-        and digit_ratio <= 0.04
+        and digit_ratio <= 0.05
     ):
         return 5
 
@@ -127,6 +150,67 @@ def score_urdu_quality(
         return 3
 
     return 2
+
+
+class UrduGPUQualityScorer:
+    """GPU-accelerated semantic quality scorer using multilingual-e5-small anchors."""
+
+    def __init__(self, model_id: str = "intfloat/multilingual-e5-small") -> None:
+        import torch  # Lazy cloud import
+        import torch.nn.functional as F  # Lazy cloud import
+        from transformers import AutoModel, AutoTokenizer  # Lazy cloud import
+
+        self._torch = torch
+        self._F = F
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.tokenizer = AutoTokenizer.from_pretrained(model_id)
+        self.model = AutoModel.from_pretrained(model_id).to(self.device)
+        self.model.eval()
+        print(f"Loaded GPU quality scorer ({model_id}) on {self.device}.")
+
+        self._pos_emb = self._embed_texts(_POSITIVE_URDU_ANCHORS)
+        self._neg_emb = self._embed_texts(_NEGATIVE_URDU_ANCHORS)
+
+    def _embed_texts(self, texts: list[str]) -> Any:
+        torch = self._torch
+        F = self._F
+        encoded = self.tokenizer(
+            texts,
+            padding=True,
+            truncation=True,
+            max_length=512,
+            return_tensors="pt",
+        ).to(self.device)
+        with torch.no_grad():
+            out = self.model(**encoded)
+            mask = encoded["attention_mask"].unsqueeze(-1).expand(out.last_hidden_state.size()).float()
+            summed = (out.last_hidden_state * mask).sum(dim=1)
+            counts = mask.sum(dim=1).clamp(min=1e-9)
+            pooled = summed / counts
+            return F.normalize(pooled, p=2, dim=1)
+
+    def score_batch(self, texts: list[str], heuristic_scores: list[int]) -> list[int]:
+        """Combine structural heuristic scores with E5 semantic quality margin."""
+        if not texts:
+            return []
+        passages = [f"passage: {t[:1500]}" for t in texts]
+        doc_emb = self._embed_texts(passages)
+        pos_sim = (doc_emb @ self._pos_emb.T).mean(dim=1)
+        neg_sim = (doc_emb @ self._neg_emb.T).mean(dim=1)
+        margins = (pos_sim - neg_sim).detach().cpu().tolist()
+
+        final_scores: list[int] = []
+        for base_score, margin in zip(heuristic_scores, margins):
+            if margin <= -0.06:
+                score = 0
+            elif margin <= -0.02:
+                score = max(1, base_score - 1)
+            elif margin >= 0.05:
+                score = min(5, base_score + 1)
+            else:
+                score = base_score
+            final_scores.append(int(score))
+        return final_scores
 
 
 def compute_prefix_hash(text: str, prefix_len: int = 200) -> str:
@@ -177,16 +261,14 @@ def _write_and_maybe_upload_shard(
     return shard_path
 
 
-def _iter_fineweb2_urdu() -> Iterator[dict[str, Any]]:
-    """Stream FineWeb-2 Nastaliq Urdu (urd_Arab) from Hugging Face."""
+def _iter_upstream_stream(source: str) -> Iterator[dict[str, Any]]:
+    """Stream supported Tier 3 web datasets from Hugging Face."""
     from datasets import load_dataset  # Lazy cloud import
 
-    ds = load_dataset(
-        "HuggingFaceFW/fineweb-2",
-        "urd_Arab",
-        split="train",
-        streaming=True,
-    )
+    if source == "madlad400_ur":
+        ds = load_dataset("allenai/MADLAD-400", "ur", split="clean", streaming=True)
+    else:
+        ds = load_dataset("HuggingFaceFW/fineweb-2", "urd_Arab", split="train", streaming=True)
     for row in ds:
         yield dict(row)
 
@@ -198,13 +280,19 @@ def curate_tier3_stream(
     min_chars: int = 200,
     min_quality: int = 2,
     max_docs: int | None = 100000,
+    skip_docs: int = 0,
+    start_shard: int = 0,
     shard_size: int = 25000,
+    scorer_mode: str = "heuristic",
+    gpu_batch_size: int = 64,
     dry_run: bool = False,
     push_to_hub: bool = False,
     repo_id: str = DEFAULT_REPO_ID,
     cleanup_shards: bool = False,
 ) -> tuple[list[dict[str, Any]], Tier3AuditSummary]:
     """Stream, normalize, deduplicate, quality-score, and shard Tier 3 web documents."""
+    gpu_scorer = UrduGPUQualityScorer() if scorer_mode == "gpu" else None
+
     seen_exact: set[str] = set()
     seen_prefix: set[str] = set()
     rejection_counter: Counter[str] = Counter()
@@ -212,7 +300,9 @@ def curate_tier3_stream(
 
     buffer: list[dict[str, Any]] = []
     dry_run_records: list[dict[str, Any]] = []
+    pending_candidates: list[tuple[Any, dict[str, Any], int]] = []
 
+    skipped = 0
     total_seen = 0
     total_passed = 0
     exact_dups = 0
@@ -224,7 +314,72 @@ def curate_tier3_stream(
     total_words = 0
     shards_written = 0
 
+    def _flush_shard_if_ready(force: bool = False) -> None:
+        nonlocal shards_written
+        while len(buffer) >= shard_size or (force and buffer):
+            take = buffer[:shard_size]
+            del buffer[:shard_size]
+            _write_and_maybe_upload_shard(
+                batch=take,
+                output_dir=output_dir,
+                shard_idx=start_shard + shards_written,
+                source_name=source_name,
+                push_to_hub=push_to_hub,
+                repo_id=repo_id,
+                cleanup_shards=cleanup_shards,
+            )
+            shards_written += 1
+
+    def _finalize_candidates() -> None:
+        nonlocal total_passed, low_quality, purity_sum, total_chars, total_words
+        if not pending_candidates:
+            return
+
+        if gpu_scorer is not None:
+            scores = gpu_scorer.score_batch(
+                [cand[0].normalized_text for cand in pending_candidates],
+                [cand[2] for cand in pending_candidates],
+            )
+        else:
+            scores = [cand[2] for cand in pending_candidates]
+
+        for (result, item, _), q_score in zip(pending_candidates, scores):
+            if max_docs is not None and total_passed >= max_docs:
+                break
+            if q_score < min_quality:
+                low_quality += 1
+                continue
+
+            record = build_ganjina_record(
+                result=result,
+                tier="web_refined",
+                register="web_prose",
+                domain=str(item.get("domain", "general")),
+                era="modern",
+                source=str(item.get("source", source_name)),
+                license_name=str(item.get("license", "ODC-By-1.0")),
+                is_permissive=bool(item.get("is_permissive", True)),
+                quality_score=q_score,
+            )
+            total_passed += 1
+            quality_counter[str(q_score)] += 1
+            purity_sum += result.script_purity
+            total_chars += result.char_count
+            total_words += result.word_count
+
+            if dry_run:
+                dry_run_records.append(record)
+            else:
+                buffer.append(record)
+                if len(buffer) >= shard_size:
+                    _flush_shard_if_ready()
+
+        pending_candidates.clear()
+
     for item in raw_items:
+        if skipped < skip_docs:
+            skipped += 1
+            continue
         if max_docs is not None and total_passed >= max_docs:
             break
         total_seen += 1
@@ -245,68 +400,28 @@ def curate_tier3_stream(
             near_dups += 1
             continue
 
-        q_score = score_urdu_quality(
+        seen_exact.add(result.dedup_hash)
+        seen_prefix.add(prefix_hash)
+
+        h_score = score_urdu_quality(
             result.normalized_text,
             result.script_purity,
             result.urdu_marker_hits,
         )
-        if q_score < min_quality:
-            low_quality += 1
-            continue
+        pending_candidates.append((result, item, h_score))
 
-        seen_exact.add(result.dedup_hash)
-        seen_prefix.add(prefix_hash)
+        batch_limit = gpu_batch_size if gpu_scorer is not None else 1
+        if len(pending_candidates) >= batch_limit:
+            _finalize_candidates()
 
-        record = build_ganjina_record(
-            result=result,
-            tier="web_refined",
-            register="web_prose",
-            domain=str(item.get("domain", "general")),
-            era="modern",
-            source=str(item.get("source", source_name)),
-            license_name=str(item.get("license", "ODC-By-1.0")),
-            is_permissive=bool(item.get("is_permissive", True)),
-            quality_score=q_score,
-        )
-
-        total_passed += 1
-        quality_counter[str(q_score)] += 1
-        purity_sum += result.script_purity
-        total_chars += result.char_count
-        total_words += result.word_count
-
-        if dry_run:
-            dry_run_records.append(record)
-        else:
-            buffer.append(record)
-            if len(buffer) >= shard_size:
-                _write_and_maybe_upload_shard(
-                    batch=buffer,
-                    output_dir=output_dir,
-                    shard_idx=shards_written,
-                    source_name=source_name,
-                    push_to_hub=push_to_hub,
-                    repo_id=repo_id,
-                    cleanup_shards=cleanup_shards,
-                )
-                shards_written += 1
-                buffer.clear()
-
+    _finalize_candidates()
     if not dry_run and buffer:
-        _write_and_maybe_upload_shard(
-            batch=buffer,
-            output_dir=output_dir,
-            shard_idx=shards_written,
-            source_name=source_name,
-            push_to_hub=push_to_hub,
-            repo_id=repo_id,
-            cleanup_shards=cleanup_shards,
-        )
-        shards_written += 1
-        buffer.clear()
+        _flush_shard_if_ready(force=True)
 
     summary = Tier3AuditSummary(
         source=source_name,
+        scorer=scorer_mode,
+        skipped_docs=skipped,
         total_seen=total_seen,
         total_passed=total_passed,
         exact_duplicates_dropped=exact_dups,
@@ -316,6 +431,7 @@ def curate_tier3_stream(
         rejection_counts=dict(rejection_counter),
         quality_distribution=dict(sorted(quality_counter.items())),
         shards_written=shards_written,
+        next_start_shard=start_shard + shards_written,
         total_chars=total_chars,
         total_words=total_words,
         mean_script_purity=round(purity_sum / total_passed, 4) if total_passed else 0.0,
@@ -326,7 +442,13 @@ def curate_tier3_stream(
 
 def _run_cli() -> None:
     parser = argparse.ArgumentParser(
-        description="Curate Ganjina Tier 3 (Refined Open Web) from FineWeb-2 urd_Arab."
+        description="Curate Ganjina Tier 3 (Refined Open Web) with heuristic or GPU scoring."
+    )
+    parser.add_argument(
+        "--source",
+        choices=("fineweb2_urd", "madlad400_ur"),
+        default="fineweb2_urd",
+        help="Upstream Tier 3 Urdu web corpus.",
     )
     parser.add_argument(
         "--output-dir",
@@ -334,54 +456,44 @@ def _run_cli() -> None:
         default=Path("ganjina_out/tier3"),
         help="Output directory for Parquet shards and audit JSON.",
     )
+    parser.add_argument("--shard-size", type=int, default=25000)
+    parser.add_argument("--max-docs", type=int, default=100000)
     parser.add_argument(
-        "--shard-size",
+        "--skip-docs",
         type=int,
-        default=25000,
-        help="Maximum rows per Parquet shard.",
+        default=0,
+        help="Skip first N raw upstream documents to resume without overlap.",
     )
     parser.add_argument(
-        "--max-docs",
+        "--start-shard",
         type=int,
-        default=100000,
-        help="Target number of curated passing documents to collect.",
+        default=0,
+        help="Starting shard index (e.g. 4 writes fineweb2_urd-00004.parquet).",
     )
+    parser.add_argument("--min-quality", type=int, default=2)
     parser.add_argument(
-        "--min-quality",
-        type=int,
-        default=2,
-        help="Minimum quality score (0-5) required for inclusion.",
+        "--scorer",
+        choices=("heuristic", "gpu"),
+        default="heuristic",
+        help="Quality scorer mode ('gpu' uses multilingual-e5-small on CUDA).",
     )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Run audit without writing Parquet or uploading.",
-    )
-    parser.add_argument(
-        "--push-to-hub",
-        action="store_true",
-        help="Upload each Parquet shard immediately using HF_TOKEN env var.",
-    )
-    parser.add_argument(
-        "--cleanup-shards",
-        action="store_true",
-        help="Delete local shard file immediately after successful Hub upload.",
-    )
-    parser.add_argument(
-        "--repo-id",
-        default=DEFAULT_REPO_ID,
-        help="Target Hugging Face dataset repository ID.",
-    )
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--push-to-hub", action="store_true")
+    parser.add_argument("--cleanup-shards", action="store_true")
+    parser.add_argument("--repo-id", default=DEFAULT_REPO_ID)
     args = parser.parse_args()
 
-    print("Streaming HuggingFaceFW/fineweb-2 (urd_Arab)...")
+    print(f"Streaming {args.source} (skip={args.skip_docs}, start_shard={args.start_shard}, scorer={args.scorer})...")
     _, summary = curate_tier3_stream(
-        raw_items=_iter_fineweb2_urdu(),
+        raw_items=_iter_upstream_stream(args.source),
         output_dir=args.output_dir,
-        source_name="fineweb2_urd",
+        source_name=args.source,
         min_quality=args.min_quality,
         max_docs=args.max_docs,
+        skip_docs=args.skip_docs,
+        start_shard=args.start_shard,
         shard_size=args.shard_size,
+        scorer_mode=args.scorer,
         dry_run=args.dry_run,
         push_to_hub=args.push_to_hub,
         repo_id=args.repo_id,
@@ -392,7 +504,9 @@ def _run_cli() -> None:
     print(summary_json)
     if not args.dry_run:
         args.output_dir.mkdir(parents=True, exist_ok=True)
-        (args.output_dir / "tier3_audit.json").write_text(summary_json, encoding="utf-8")
+        (args.output_dir / f"{args.source}_audit.json").write_text(
+            summary_json, encoding="utf-8"
+        )
 
 
 if __name__ == "__main__":

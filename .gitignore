@@ -17,7 +17,12 @@ Context/Samples/.gitkeep
 *.key
 *.p12
 *secret*
-*token*
+*token*.txt
+*token*.json
+*token*.env
+*token*.yaml
+*token*.yml
+.token*
 *credential*
 .netrc
 hf_token*

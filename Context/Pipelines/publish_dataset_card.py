@@ -1,4 +1,4 @@
-"""Ganjina Phase 5 — Live Shard Inspector & Hugging Face Dataset Card Publisher.
+"""Ganjina Phase 5 - Live Shard Inspector and Hugging Face Dataset Card Publisher.
 
 Inspects all Parquet shards currently hosted in a Hugging Face dataset repo,
 computes live per-tier corpus statistics, renders a Hugging Face Dataset Card
@@ -8,7 +8,8 @@ computes live per-tier corpus statistics, renders a Hugging Face Dataset Card
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
+import json
 import os
 from pathlib import Path
 import sys
@@ -43,6 +44,7 @@ def compute_hub_stats(repo_id: str) -> dict[str, Any]:
             "purity_sum": 0.0,
         }
     )
+    quality_counts: Counter[str] = Counter()
 
     with tempfile.TemporaryDirectory() as tmpdir:
         for rel_path in parquet_files:
@@ -55,7 +57,14 @@ def compute_hub_stats(repo_id: str) -> dict[str, Any]:
             )
             table = pq.read_table(
                 local_path,
-                columns=["tier", "word_count", "char_count", "is_permissive", "script_purity"],
+                columns=[
+                    "tier",
+                    "word_count",
+                    "char_count",
+                    "is_permissive",
+                    "script_purity",
+                    "quality_score",
+                ],
             )
             if table.num_rows == 0:
                 continue
@@ -70,6 +79,9 @@ def compute_hub_stats(repo_id: str) -> dict[str, Any]:
                 pc.sum(pc.cast(table["is_permissive"], "int64")).as_py() or 0
             )
             entry["purity_sum"] += float(pc.sum(table["script_purity"]).as_py() or 0.0)
+            for q in table["quality_score"].to_pylist():
+                if q is not None and int(q) >= 0:
+                    quality_counts[str(int(q))] += 1
 
     formatted_tiers: dict[str, dict[str, Any]] = {}
     totals = {"docs": 0, "words": 0, "chars": 0, "permissive_docs": 0, "purity_sum": 0.0}
@@ -89,6 +101,7 @@ def compute_hub_stats(repo_id: str) -> dict[str, Any]:
     return {
         "parquet_files_count": len(parquet_files),
         "tiers": formatted_tiers,
+        "quality_distribution": dict(sorted(quality_counts.items())),
         "totals": {
             "docs": total_docs,
             "words": totals["words"],
@@ -101,10 +114,15 @@ def compute_hub_stats(repo_id: str) -> dict[str, Any]:
     }
 
 
-def render_dataset_card(stats: dict[str, Any], repo_id: str = DEFAULT_REPO_ID) -> str:
+def render_dataset_card(
+    stats: dict[str, Any],
+    repo_id: str = DEFAULT_REPO_ID,
+    benchmark: dict[str, Any] | None = None,
+) -> str:
     """Render a complete Hugging Face Dataset Card (README.md) with YAML configs."""
     tiers = stats.get("tiers", {})
     totals = stats.get("totals", {})
+    q_dist = stats.get("quality_distribution", {})
 
     rows_md: list[str] = []
     tier_labels = {
@@ -127,11 +145,45 @@ def render_dataset_card(stats: dict[str, Any], repo_id: str = DEFAULT_REPO_ID) -
     )
     stats_table = "\n".join(rows_md)
 
+    quality_section = ""
+    if q_dist:
+        q_rows = "\n".join(
+            f"| Score `{score}` | {count:,} |" for score, count in sorted(q_dist.items())
+        )
+        quality_section = f"""
+### Quality Score Distribution (Scored Tiers)
+
+| Quality Score | Documents |
+| :--- | ---: |
+{q_rows}
+"""
+
+    benchmark_section = ""
+    if benchmark:
+        benchmark_section = f"""
+---
+
+## Standard v{STANDARD_VERSION} Empirical Impact & Tokenizer Fertility
+
+Measured on **{benchmark.get('docs_sampled', 0):,}** raw Urdu web documents (`HuggingFaceFW/fineweb-2`, `urd_Arab`):
+
+| Metric | Measured Result |
+| :--- | ---: |
+| Documents Cleaned / Canonicalized | **{benchmark.get('docs_modified_pct', 0.0):.2f}%** |
+| Arabic / Persian Codepoints Fixed (`U+0643`, `U+064A`, `U+0649`, `U+0647`, `U+0629`, `U+06C0`) | **{benchmark.get('arabic_codepoints_fixed', 0):,}** |
+| Invisible Control / Bidi / ZWJ Characters Stripped | **{benchmark.get('invisibles_stripped', 0):,}** |
+| PII Patterns Redacted (`[EMAIL]`, `[PHONE]`, `[CNIC]`, `[IP]`) | **{benchmark.get('pii_redactions', 0):,}** |
+| Mean Script Purity After Normalization | **{benchmark.get('mean_script_purity_after', 0.0):.4f}** |
+| Tokenizer (`{benchmark.get('tokenizer_id', 'N/A')}`) Tokens/Word Before | **{benchmark.get('tokens_per_word_before', 0.0):.4f}** |
+| Tokenizer (`{benchmark.get('tokenizer_id', 'N/A')}`) Tokens/Word After | **{benchmark.get('tokens_per_word_after', 0.0):.4f}** |
+| Net Token Fertility Reduction | **{benchmark.get('token_reduction_pct', 0.0):.2f}%** ({benchmark.get('total_tokens_saved', 0):,} tokens saved) |
+"""
+
     return f"""---
 language:
 - ur
 license: other
-pretty_name: Ganjina-Urdu (گنجینہ)
+pretty_name: Ganjina-Urdu
 task_categories:
 - text-generation
 tags:
@@ -159,9 +211,9 @@ configs:
     path: data/tier3_web_refined/*.parquet
 ---
 
-# Ganjina-Urdu (`گنجینہ`) — An Open Standard Corpus for Urdu AI & Language Preservation
+# Ganjina-Urdu: An Open Standard Corpus for Urdu AI and Language Preservation
 
-**Ganjina** (*گنجینہ* — *"Treasure House"*) is a standardized, multi-tier Nastaliq Urdu (`urd_Arab`) dataset built to solve two gaps in Urdu NLP: noisy/inconsistent web corpora and the under-representation of authentic literary and idiomatic Urdu.
+**Ganjina** (meaning "Treasure House") is a standardized, multi-tier Nastaliq Urdu (`urd_Arab`) dataset built to solve two gaps in Urdu NLP: noisy/inconsistent web corpora and the under-representation of authentic literary and idiomatic Urdu.
 
 - **GitHub Specification & Pipelines:** https://github.com/AsadFSD/Ganjina
 - **Standard Version:** `v{STANDARD_VERSION}`
@@ -173,14 +225,14 @@ configs:
 | Tier | Documents | Words | Characters | Permissive Docs (`is_permissive=true`) | Mean Script Purity |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 {stats_table}
-
+{quality_section}{benchmark_section}
 ---
 
 ## Three-Tier Architecture & Usage
 
 - **`heritage` (Tier 1):** Public-domain classical Urdu literature, historical prose, poetry, and curated Urdu idioms (*muhawaray*) & proverbs (*zarb-ul-amsal*). Authentic diacritics (*aerab*) preserved.
 - **`knowledge` (Tier 2):** Cleaned Urdu Wikipedia and open educational/public-domain knowledge texts with bot-stubs removed.
-- **`web_refined` (Tier 3):** Filtered, deduplicated, PII-redacted Urdu web text graded with a deterministic `0–5` quality score.
+- **`web_refined` (Tier 3):** Filtered, deduplicated, PII-redacted Urdu web text graded with a `0 to 5` quality score.
 
 ```python
 from datasets import load_dataset
@@ -202,8 +254,8 @@ high_quality = ds.filter(lambda x: x["quality_score"] >= 4)
 
 ## Ganjina Standard `v{STANDARD_VERSION}` Guarantees
 
-1. **Canonical Urdu Unicode:** Maps Arabic/Persian codepoints (`ك` → `ک`, `ي/ى` → `ی`, `ه` → `ہ`, `ة` → `ۃ`, `ۀ` → `ۂ`) while strictly preserving Bari Yeh (`ے`) and Do-Chashmee Heh (`ھ`) for aspirated consonants (`بھ`, `پھ`, `تھ`, `ٹھ`, `جھ`, `چھ`, `دھ`, `ڈھ`, `کھ`, `گھ`).
-2. **ZWNJ & Invisible Hygiene:** Strips BOM, soft hyphens, and stray bidi overrides while retaining valid inner-word ZWNJ boundaries (`خوب‌صورت`, `می‌ں`).
+1. **Canonical Urdu Unicode:** Maps Arabic Kaf (`U+0643`) to Urdu Keheh (`U+06A9`), Arabic Yeh and Alef Maksura (`U+064A` / `U+0649`) to Urdu Yeh (`U+06CC`), Arabic Heh (`U+0647`) to Urdu Gol Heh (`U+06C1`), Teh Marbuta (`U+0629`) to Urdu Teh Marbuta Goal (`U+06C3`), and Heh with Yeh Above (`U+06C0`) to Urdu Heh Goal with Hamza (`U+06C2`), while strictly preserving Bari Yeh (`U+06D2`) and Do-Chashmee Heh (`U+06BE`) for aspirated consonants.
+2. **ZWNJ & Invisible Hygiene:** Strips BOM, soft hyphens, and stray bidi overrides while retaining valid inner-word ZWNJ (`U+200C`) boundaries.
 3. **Language Purity & Dedup:** Filters non-Urdu Arabic/Persian/regional leakage and computes diacritic-stripped `dedup_hash` keys.
 4. **PII Redaction:** Masks emails, phone numbers, Pakistani CNIC patterns, and IPv4 addresses prior to upload.
 
@@ -264,12 +316,22 @@ def _run_cli() -> None:
         type=Path,
         default=Path("Context/Release/HF_README.md"),
     )
+    parser.add_argument(
+        "--benchmark-json",
+        type=Path,
+        default=None,
+        help="Optional benchmark_report.json from benchmark_tokenizer_and_audit.py.",
+    )
     parser.add_argument("--push-to-hub", action="store_true")
     args = parser.parse_args()
 
+    benchmark = None
+    if args.benchmark_json and args.benchmark_json.exists():
+        benchmark = json.loads(args.benchmark_json.read_text(encoding="utf-8"))
+
     print(f"Inspecting Parquet shards in {args.repo_id}...")
     stats = compute_hub_stats(args.repo_id)
-    card = render_dataset_card(stats, repo_id=args.repo_id)
+    card = render_dataset_card(stats, repo_id=args.repo_id, benchmark=benchmark)
 
     args.output_path.parent.mkdir(parents=True, exist_ok=True)
     args.output_path.write_text(card, encoding="utf-8")

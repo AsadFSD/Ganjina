@@ -1,4 +1,4 @@
-# Ganjina (`Ganjina-Urdu` / گنجینہ)
+# Ganjina (Ganjina-Urdu)
 
 **An Open Standard Corpus, Normalization Specification, and Preservation Initiative for Urdu AI.**
 
@@ -10,7 +10,7 @@
 
 ## Mission
 
-**Ganjina** (*گنجینہ* — "Treasure House") addresses two core gaps in Urdu Natural Language Processing:
+**Ganjina** (meaning "Treasure House") addresses two core gaps in Urdu Natural Language Processing:
 
 1. **AI Training Readiness:** Existing Urdu web corpora suffer from mixed Arabic/Persian Unicode codepoints, broken ZWNJ/whitespace, OCR artifacts, high duplication, and unclear licensing. Ganjina delivers a canonicalized, deduplicated, license-tagged, quality-scored Nastaliq (`urd_Arab`) dataset ready for LLM pre-training and fine-tuning.
 2. **Language Preservation:** Modern web dumps over-index on news and English-translated text. Ganjina explicitly curates public-domain classical literature, historical prose, poetry, and Urdu idioms (*muhawaray*) & proverbs (*zarb-ul-amsal*) alongside educational and refined web text.
@@ -23,7 +23,7 @@
 | :--- | :--- | :--- | :--- |
 | **Tier 1** | `heritage` | Public-domain classical literature, essays, poetry, and curated idioms & proverbs. | Authentic *aerab* preserved in `text`; stripped keys used for deduplication. |
 | **Tier 2** | `knowledge` | Cleaned Urdu Wikipedia, Wikisource, Wikibooks, and open educational/public-domain texts. | Minimal valid *aerab* preserved; stacked noise stripped. |
-| **Tier 3** | `web_refined` | Large-scale open web Urdu corpora filtered, canonicalized, deduplicated, PII-redacted, and quality-scored (`0–5`). | Minimal valid *aerab* preserved; stacked noise stripped. |
+| **Tier 3** | `web_refined` | Large-scale open web Urdu corpora filtered, canonicalized, deduplicated, PII-redacted, and quality-scored (`0 to 5`). | Minimal valid *aerab* preserved; stacked noise stripped. |
 
 ### Permissive-Only Split (`is_permissive = true`)
 Every row carries explicit `source`, `license`, and `is_permissive` metadata so commercial and academic labs can isolate verified Public Domain, CC0, CC-BY, or compatible open-licensed documents in a single filter.
@@ -34,11 +34,11 @@ Every row carries explicit `source`, `license`, and `is_permissive` metadata so 
 
 Implemented in [Context/Pipelines/ganjina_normalizer.py](Context/Pipelines/ganjina_normalizer.py):
 
-- **Canonical Urdu Codepoints:** Maps Arabic `ك` (`U+0643`) → `ک` (`U+06A9`), `ي`/`ى` (`U+064A`/`U+0649`) → `ی` (`U+06CC`), `ه` (`U+0647`) → `ہ` (`U+06C1`), `ة` (`U+0629`) → `ۃ` (`U+06C3`), `ۀ` (`U+06C0`) → `ۂ` (`U+06C2`), while **strictly preserving** Urdu Bari Yeh `ے` (`U+06D2`) and Do-Chashmee Heh `ھ` (`U+06BE`) for aspirated consonants (`بھ`, `پھ`, `تھ`, `ٹھ`, `جھ`, `چھ`, `دھ`, `ڈھ`, `کھ`, `گھ`).
+- **Canonical Urdu Codepoints:** Maps Arabic Kaf (`U+0643`) to Urdu Keheh (`U+06A9`), Arabic Yeh and Alef Maksura (`U+064A` / `U+0649`) to Urdu Yeh (`U+06CC`), Arabic Heh (`U+0647`) to Urdu Gol Heh (`U+06C1`), Teh Marbuta (`U+0629`) to Urdu Teh Marbuta Goal (`U+06C3`), and Heh with Yeh Above (`U+06C0`) to Urdu Heh Goal with Hamza (`U+06C2`), while **strictly preserving** Urdu Bari Yeh (`U+06D2`) and Do-Chashmee Heh (`U+06BE`) for aspirated consonants.
 - **ZWNJ & Invisible Hygiene:** Strips BOM, soft hyphens, stray bidi marks, and ZWJ while preserving valid inner-word ZWNJ (`U+200C`) boundaries.
 - **Script Purity & Language Discrimination:** Filters out non-Urdu Arabic/Persian/regional text, spam, boilerplate web footers, and high-repetition documents.
 - **PII Redaction:** Redacts emails, phone numbers, Pakistani CNIC patterns, and IPv4 addresses prior to dataset publication.
-- **Quality Scoring (`0–5`):** FineWeb-Edu–inspired educational & linguistic rubric for Tier 3 web curation.
+- **Quality Scoring (`0 to 5`):** Educational and linguistic rubric for Tier 3 web curation.
 
 ---
 

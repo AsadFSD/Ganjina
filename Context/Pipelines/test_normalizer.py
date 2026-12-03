@@ -36,7 +36,7 @@ class TestGanjinaNormalizer(unittest.TestCase):
         self.assertNotIn("\ufeff", norm)
         self.assertIn("کلامِ پاک", norm)
         self.assertIn("یہ ہے کہ", norm)
-        # Aspirated (ھ) and (ے) strictly preserved
+        # Aspirated Do-Chashmee Heh and Bari Yeh must stay preserved
         self.assertIn("بھائی", norm)
         self.assertIn("لڑکے", norm)
         self.assertIn("گھر", norm)

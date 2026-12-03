@@ -21,14 +21,14 @@ STANDARD_VERSION = "1.0.0"
 # Strictly preserves Bari Yeh (U+06D2) and Do-Chashmee Heh (U+06BE).
 URDU_CHAR_MAP = str.maketrans(
     {
-        "\u0643": "\u06a9",  # Arabic Kaf -> Urdu Keheh (ک)
-        "\u06aa": "\u06a9",  # Swash Kaf -> Urdu Keheh (ک)
-        "\u064a": "\u06cc",  # Arabic Yeh -> Urdu Yeh (ی)
-        "\u0649": "\u06cc",  # Alef Maksura -> Urdu Yeh (ی)
-        "\u0647": "\u06c1",  # Arabic Heh -> Urdu Gol Heh (ہ)
-        "\u06d5": "\u06c1",  # Kurdish/Ae Heh -> Urdu Gol Heh (ہ)
-        "\u06c0": "\u06c2",  # Heh w/ Yeh above -> Urdu Heh Goal w/ Hamza (ۂ)
-        "\u0629": "\u06c3",  # Teh Marbuta -> Urdu Teh Marbuta Goal (ۃ)
+        "\u0643": "\u06a9",  # Arabic Kaf -> Urdu Keheh
+        "\u06aa": "\u06a9",  # Swash Kaf -> Urdu Keheh
+        "\u064a": "\u06cc",  # Arabic Yeh -> Urdu Yeh
+        "\u0649": "\u06cc",  # Alef Maksura -> Urdu Yeh
+        "\u0647": "\u06c1",  # Arabic Heh -> Urdu Gol Heh
+        "\u06d5": "\u06c1",  # Kurdish/Ae Heh -> Urdu Gol Heh
+        "\u06c0": "\u06c2",  # Heh w/ Yeh above -> Urdu Heh Goal w/ Hamza
+        "\u0629": "\u06c3",  # Teh Marbuta -> Urdu Teh Marbuta Goal
         # Arabic-Indic digits -> Extended Urdu/Eastern Arabic-Indic digits
         "\u0660": "\u06f0",
         "\u0661": "\u06f1",
@@ -203,11 +203,11 @@ def _decompose_presentation_forms(text: str) -> str:
     out: list[str] = []
     for ch in text:
         cp = ord(ch)
-        if cp == 0xFDF2:  # ﷲ ligature
+        if cp == 0xFDF2:  # Allah ligature
             out.append("اللہ")
         elif (0xFB50 <= cp <= 0xFDFF or 0xFE70 <= cp <= 0xFEFC) and cp not in (
-            0xFDFA,  # ﷺ
-            0xFDFB,  # ﷻ
+            0xFDFA,  # Honorific ligature (sallallahu alayhi wa sallam)
+            0xFDFB,  # Honorific ligature (jalla jalaluhu)
         ):
             out.append(unicodedata.normalize("NFKC", ch))
         else:
@@ -237,8 +237,8 @@ def normalize_urdu_text(text: str, preserve_diacritics: bool = True) -> str:
     text = text.translate(URDU_CHAR_MAP)
 
     # Combine decomposed hamza forms after base canonicalization
-    text = text.replace("\u06c1\u0654", "\u06c2")  # ہ + ٔ -> ۂ
-    text = text.replace("\u06d2\u0654", "\u06d3")  # ے + ٔ -> ۓ
+    text = text.replace("\u06c1\u0654", "\u06c2")  # Heh with hamza above
+    text = text.replace("\u06d2\u0654", "\u06d3")  # Bari Yeh with hamza above
 
     # Clean ZWNJ: collapse runs, keep only between Perso-Arabic letters
     text = _RE_COLLAPSE_ZWNJ.sub("\u200c", text)

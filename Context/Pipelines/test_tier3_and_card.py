@@ -10,6 +10,7 @@ PIPELINES_DIR = Path(__file__).resolve().parent
 if str(PIPELINES_DIR) not in sys.path:
     sys.path.insert(0, str(PIPELINES_DIR))
 
+from benchmark_tokenizer_and_audit import compute_normalization_impact  # noqa: E402
 from curate_tier3_web import curate_tier3_stream, score_urdu_quality  # noqa: E402
 from publish_dataset_card import render_dataset_card  # noqa: E402
 
@@ -113,6 +114,53 @@ class TestTier3AndCard(unittest.TestCase):
         self.assertIn("config_name: web_refined", md)
         self.assertIn("150,200", md)
         self.assertIn("@misc{ganjina_urdu_2026", md)
+
+        benchmark = {
+            "docs_sampled": 2000,
+            "docs_modified_pct": 64.5,
+            "arabic_codepoints_fixed": 42100,
+            "invisibles_stripped": 3100,
+            "pii_redactions": 85,
+            "mean_script_purity_after": 0.9912,
+            "tokenizer_id": "Qwen/Qwen2.5-0.5B",
+            "tokens_per_word_before": 3.45,
+            "tokens_per_word_after": 2.98,
+            "token_reduction_pct": 13.62,
+            "total_tokens_saved": 120000,
+        }
+        md_bench = render_dataset_card(stats, repo_id="Asadbuilds/GanjinaUrdu", benchmark=benchmark)
+        self.assertIn("Empirical Impact & Tokenizer Fertility", md_bench)
+        self.assertIn("42,100", md_bench)
+        self.assertIn("13.62%", md_bench)
+
+    def test_skip_docs_and_start_shard_and_normalization_impact(self) -> None:
+        doc_a = (
+            "پہلی دستاویز کا متن جو کافی طویل اور معیاری اردو پر مشتمل ہے تاکہ فلٹر سے گزر سکے۔ "
+            "اس میں ادبی اور علمی اصطلاحات واضح طور پر بیان کی گئی ہیں اور جملے مکمل ہیں۔"
+        )
+        doc_b = (
+            "دوسری دستاویز کا متن بھی مکمل اردو قواعد کے مطابق ہے اور اس میں سائنسی تحقیق کی اہمیت "
+            "کو سادہ اور مؤثر پیرائے میں واضح کیا گیا ہے۔ جدید تعلیمی اداروں میں معیاری زبان اور درست "
+            "املا کی تربیت سے طلبہ کی تحریری صلاحیتوں میں غیر معمولی بہتری آتی ہے۔"
+        )
+        records, summary = curate_tier3_stream(
+            raw_items=[{"text": doc_a}, {"text": doc_b}],
+            output_dir=PIPELINES_DIR,
+            skip_docs=1,
+            start_shard=4,
+            dry_run=True,
+        )
+        self.assertEqual(summary.skipped_docs, 1)
+        self.assertEqual(summary.total_seen, 1)
+        self.assertEqual(summary.total_passed, 1)
+        self.assertEqual(summary.next_start_shard, 4)
+        self.assertIn("دوسری دستاویز", records[0]["text"])
+
+        impact = compute_normalization_impact(["\ufeffكلامِ پاك يہ هے۔"])
+        self.assertEqual(impact["docs_sampled"], 1)
+        self.assertEqual(impact["docs_modified_pct"], 100.0)
+        self.assertEqual(impact["arabic_codepoints_fixed"], 4)
+        self.assertEqual(impact["invisibles_stripped"], 1)
 
 
 if __name__ == "__main__":

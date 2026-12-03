@@ -59,7 +59,7 @@ class TestCurateTier1Tier2(unittest.TestCase):
 
     def test_tier1_idioms_seed_curation_and_deduplication(self) -> None:
         items = json.loads(IDIOMS_PATH.read_text(encoding="utf-8"))
-        self.assertEqual(len(items), 20)
+        self.assertEqual(len(items), 50)
 
         # Inject an exact duplicate of item[0] to verify deduplication
         with_dup = list(items) + [dict(items[0])]
@@ -75,8 +75,8 @@ class TestCurateTier1Tier2(unittest.TestCase):
             is_wiki=False,
         )
 
-        self.assertEqual(summary.total_seen, 21)
-        self.assertEqual(summary.total_passed, 20)
+        self.assertEqual(summary.total_seen, 51)
+        self.assertEqual(summary.total_passed, 50)
         self.assertEqual(summary.duplicates_dropped, 1)
         self.assertEqual(summary.total_rejected, 0)
         self.assertEqual(summary.mean_script_purity, 1.0)
