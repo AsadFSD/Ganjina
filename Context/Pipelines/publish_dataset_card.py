@@ -114,15 +114,33 @@ def compute_hub_stats(repo_id: str) -> dict[str, Any]:
     }
 
 
+def compute_size_category(total_docs: int) -> str:
+    """Return standard Hugging Face size_categories tag for total document count."""
+    if total_docs < 1_000:
+        return "n<1K"
+    if total_docs < 10_000:
+        return "1K<n<10K"
+    if total_docs < 100_000:
+        return "10K<n<100K"
+    if total_docs < 1_000_000:
+        return "100K<n<1M"
+    if total_docs < 10_000_000:
+        return "1M<n<10M"
+    return "10M<n<100M"
+
+
 def render_dataset_card(
     stats: dict[str, Any],
     repo_id: str = DEFAULT_REPO_ID,
     benchmark: dict[str, Any] | None = None,
+    doi: str | None = None,
 ) -> str:
     """Render a complete Hugging Face Dataset Card (README.md) with YAML configs."""
     tiers = stats.get("tiers", {})
     totals = stats.get("totals", {})
     q_dist = stats.get("quality_distribution", {})
+    size_category = compute_size_category(int(totals.get("docs", 0)))
+    clean_doi = doi.strip() if isinstance(doi, str) and doi.strip() else None
 
     rows_md: list[str] = []
     tier_labels = {
@@ -160,6 +178,8 @@ def render_dataset_card(
 
     benchmark_section = ""
     if benchmark:
+        delta_pct = -float(benchmark.get("token_reduction_pct", 0.0))
+        delta_tokens = -int(benchmark.get("total_tokens_saved", 0))
         benchmark_section = f"""
 ---
 
@@ -176,14 +196,19 @@ Measured on **{benchmark.get('docs_sampled', 0):,}** raw Urdu web documents (`Hu
 | Mean script purity after cleaning | **{benchmark.get('mean_script_purity_after', 0.0):.4f}** |
 | Tokenizer (`{benchmark.get('tokenizer_id', 'N/A')}`) tokens/word before | **{benchmark.get('tokens_per_word_before', 0.0):.4f}** |
 | Tokenizer (`{benchmark.get('tokenizer_id', 'N/A')}`) tokens/word after | **{benchmark.get('tokens_per_word_after', 0.0):.4f}** |
-| Token reduction | **{benchmark.get('token_reduction_pct', 0.0):.2f}%** ({benchmark.get('total_tokens_saved', 0):,} tokens saved) |
+| Token count change | **{delta_pct:+.2f}%** ({delta_tokens:+,} tokens) |
 """
+
+    doi_bullet = f"\n- **DOI:** https://doi.org/{clean_doi}" if clean_doi else ""
+    doi_bibtex = f"  doi    = {{{clean_doi}}},\n" if clean_doi else ""
 
     return f"""---
 language:
 - ur
 license: other
 pretty_name: Ganjina-Urdu
+size_categories:
+- {size_category}
 task_categories:
 - text-generation
 tags:
@@ -215,7 +240,7 @@ configs:
 
 A cleaned, deduplicated Nastaliq Urdu (`urd_Arab`) text dataset organized into three tiers for LLM training and language preservation.
 
-- **Code and pipelines:** https://github.com/AsadFSD/Ganjina
+- **Code and pipelines:** https://github.com/AsadFSD/Ganjina{doi_bullet}
 
 ---
 
@@ -281,7 +306,7 @@ Each row keeps its original upstream `license` label and an `is_permissive` flag
   title  = {{Ganjina-Urdu: A Cleaned Multi-Tier Urdu Text Dataset}},
   author = {{Asad (Asadbuilds)}},
   year   = {{2026}},
-  url    = {{https://huggingface.co/datasets/{repo_id}}}
+{doi_bibtex}  url    = {{https://huggingface.co/datasets/{repo_id}}}
 }}
 ```
 """
@@ -322,6 +347,11 @@ def _run_cli() -> None:
         default=None,
         help="Optional benchmark_report.json from benchmark_tokenizer_and_audit.py.",
     )
+    parser.add_argument(
+        "--doi",
+        default=None,
+        help="Optional DataCite DOI string (e.g. 10.57967/hf/0000) to include in card and BibTeX.",
+    )
     parser.add_argument("--push-to-hub", action="store_true")
     args = parser.parse_args()
 
@@ -331,7 +361,9 @@ def _run_cli() -> None:
 
     print(f"Inspecting Parquet shards in {args.repo_id}...")
     stats = compute_hub_stats(args.repo_id)
-    card = render_dataset_card(stats, repo_id=args.repo_id, benchmark=benchmark)
+    card = render_dataset_card(
+        stats, repo_id=args.repo_id, benchmark=benchmark, doi=args.doi
+    )
 
     args.output_path.parent.mkdir(parents=True, exist_ok=True)
     args.output_path.write_text(card, encoding="utf-8")

@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 from typing import Any, Iterable, Iterator
 
 PIPELINES_DIR = Path(__file__).resolve().parent
@@ -30,6 +31,13 @@ from ganjina_normalizer import (  # noqa: E402
     build_ganjina_record,
     strip_diacritics,
 )
+
+SOURCE_METADATA: dict[str, tuple[str, bool]] = {
+    "fineweb2_urd": ("ODC-By-1.0", True),
+    "madlad400_ur": ("ODC-By-1.0", True),
+    "hplt2_urd": ("CC0-1.0", True),
+    "culturax_ur": ("CulturaX-Research", False),
+}
 
 _RE_URL = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
 _RE_SENTENCE_END = re.compile(r"[۔؟!]")
@@ -60,6 +68,7 @@ class Tier3AuditSummary:
     source: str
     scorer: str = "heuristic"
     tier: str = "web_refined"
+    seeded_dedup_hashes: int = 0
     skipped_docs: int = 0
     total_seen: int = 0
     total_passed: int = 0
@@ -261,6 +270,37 @@ def _write_and_maybe_upload_shard(
     return shard_path
 
 
+def load_hub_dedup_hashes(repo_id: str) -> set[str]:
+    """Load existing dedup_hash values from Parquet shards already on Hugging Face Hub."""
+    from huggingface_hub import HfApi, hf_hub_download  # Lazy cloud import
+    import pyarrow.parquet as pq  # Lazy cloud import
+
+    token = os.environ.get("HF_TOKEN")
+    api = HfApi(token=token)
+    files = api.list_repo_files(repo_id=repo_id, repo_type="dataset")
+    parquet_files = sorted(f for f in files if f.startswith("data/") and f.endswith(".parquet"))
+
+    seen: set[str] = set()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        for rel_path in parquet_files:
+            local_path = hf_hub_download(
+                repo_id=repo_id,
+                filename=rel_path,
+                repo_type="dataset",
+                token=token,
+                local_dir=tmpdir,
+            )
+            table = pq.read_table(local_path, columns=["dedup_hash"])
+            for value in table["dedup_hash"].to_pylist():
+                if isinstance(value, str) and value:
+                    seen.add(value)
+
+    print(
+        f"Loaded {len(seen):,} existing dedup hashes from {len(parquet_files)} shards in {repo_id}."
+    )
+    return seen
+
+
 def _iter_upstream_stream(source: str) -> Iterator[dict[str, Any]]:
     """Stream supported Tier 3 web datasets from Hugging Face."""
     from datasets import load_dataset  # Lazy cloud import
@@ -294,6 +334,16 @@ def _iter_upstream_stream(source: str) -> Iterator[dict[str, Any]]:
 
         data_files = [f"hf://datasets/allenai/MADLAD-400/{p}" for p in clean_paths]
         ds = load_dataset("json", data_files=data_files, split="train", streaming=True)
+    elif source == "hplt2_urd":
+        ds = load_dataset("HPLT/HPLT2.0_cleaned", "urd_Arab", split="train", streaming=True)
+    elif source == "culturax_ur":
+        ds = load_dataset(
+            "uonlp/CulturaX",
+            "ur",
+            split="train",
+            streaming=True,
+            token=os.environ.get("HF_TOKEN"),
+        )
     else:
         ds = load_dataset("HuggingFaceFW/fineweb-2", "urd_Arab", split="train", streaming=True)
     for row in ds:
@@ -316,11 +366,15 @@ def curate_tier3_stream(
     push_to_hub: bool = False,
     repo_id: str = DEFAULT_REPO_ID,
     cleanup_shards: bool = False,
+    initial_seen_hashes: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], Tier3AuditSummary]:
     """Stream, normalize, deduplicate, quality-score, and shard Tier 3 web documents."""
     gpu_scorer = UrduGPUQualityScorer() if scorer_mode == "gpu" else None
+    default_license, default_permissive = SOURCE_METADATA.get(
+        source_name, ("ODC-By-1.0", True)
+    )
 
-    seen_exact: set[str] = set()
+    seen_exact: set[str] = set(initial_seen_hashes) if initial_seen_hashes else set()
     seen_prefix: set[str] = set()
     rejection_counter: Counter[str] = Counter()
     quality_counter: Counter[str] = Counter()
@@ -384,8 +438,8 @@ def curate_tier3_stream(
                 domain=str(item.get("domain", "general")),
                 era="modern",
                 source=str(item.get("source", source_name)),
-                license_name=str(item.get("license", "ODC-By-1.0")),
-                is_permissive=bool(item.get("is_permissive", True)),
+                license_name=str(item.get("license", default_license)),
+                is_permissive=bool(item.get("is_permissive", default_permissive)),
                 quality_score=q_score,
             )
             total_passed += 1
@@ -448,6 +502,7 @@ def curate_tier3_stream(
     summary = Tier3AuditSummary(
         source=source_name,
         scorer=scorer_mode,
+        seeded_dedup_hashes=len(initial_seen_hashes) if initial_seen_hashes else 0,
         skipped_docs=skipped,
         total_seen=total_seen,
         total_passed=total_passed,
@@ -473,7 +528,7 @@ def _run_cli() -> None:
     )
     parser.add_argument(
         "--source",
-        choices=("fineweb2_urd", "madlad400_ur"),
+        choices=("fineweb2_urd", "madlad400_ur", "hplt2_urd", "culturax_ur"),
         default="fineweb2_urd",
         help="Upstream Tier 3 Urdu web corpus.",
     )
@@ -484,7 +539,12 @@ def _run_cli() -> None:
         help="Output directory for Parquet shards and audit JSON.",
     )
     parser.add_argument("--shard-size", type=int, default=25000)
-    parser.add_argument("--max-docs", type=int, default=100000)
+    parser.add_argument(
+        "--max-docs",
+        type=int,
+        default=100000,
+        help="Maximum documents to pass (0 or negative for unlimited).",
+    )
     parser.add_argument(
         "--skip-docs",
         type=int,
@@ -504,19 +564,29 @@ def _run_cli() -> None:
         default="heuristic",
         help="Quality scorer mode ('gpu' uses multilingual-e5-small on CUDA).",
     )
+    parser.add_argument(
+        "--seed-dedup-from-hub",
+        action="store_true",
+        help="Preload existing dedup_hash values from Hugging Face shards for cross-source dedup.",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--push-to-hub", action="store_true")
     parser.add_argument("--cleanup-shards", action="store_true")
     parser.add_argument("--repo-id", default=DEFAULT_REPO_ID)
     args = parser.parse_args()
 
+    initial_hashes: set[str] | None = None
+    if args.seed_dedup_from_hub:
+        initial_hashes = load_hub_dedup_hashes(args.repo_id)
+
+    max_docs = None if args.max_docs <= 0 else args.max_docs
     print(f"Streaming {args.source} (skip={args.skip_docs}, start_shard={args.start_shard}, scorer={args.scorer})...")
     _, summary = curate_tier3_stream(
         raw_items=_iter_upstream_stream(args.source),
         output_dir=args.output_dir,
         source_name=args.source,
         min_quality=args.min_quality,
-        max_docs=args.max_docs,
+        max_docs=max_docs,
         skip_docs=args.skip_docs,
         start_shard=args.start_shard,
         shard_size=args.shard_size,
@@ -525,6 +595,7 @@ def _run_cli() -> None:
         push_to_hub=args.push_to_hub,
         repo_id=args.repo_id,
         cleanup_shards=args.cleanup_shards,
+        initial_seen_hashes=initial_hashes,
     )
 
     summary_json = json.dumps(asdict(summary), ensure_ascii=False, indent=2)

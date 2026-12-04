@@ -12,7 +12,8 @@ if str(PIPELINES_DIR) not in sys.path:
 
 from benchmark_tokenizer_and_audit import compute_normalization_impact  # noqa: E402
 from curate_tier3_web import curate_tier3_stream, score_urdu_quality  # noqa: E402
-from publish_dataset_card import render_dataset_card  # noqa: E402
+from ganjina_normalizer import analyze_document  # noqa: E402
+from publish_dataset_card import compute_size_category, render_dataset_card  # noqa: E402
 
 
 class TestTier3AndCard(unittest.TestCase):
@@ -109,6 +110,7 @@ class TestTier3AndCard(unittest.TestCase):
         }
         md = render_dataset_card(stats, repo_id="Asadbuilds/GanjinaUrdu")
         self.assertTrue(md.startswith("---\n"))
+        self.assertIn("size_categories:\n- 100K<n<1M", md)
         self.assertIn("config_name: heritage", md)
         self.assertIn("config_name: knowledge", md)
         self.assertIn("config_name: web_refined", md)
@@ -130,10 +132,18 @@ class TestTier3AndCard(unittest.TestCase):
             "token_reduction_pct": 13.62,
             "total_tokens_saved": 120000,
         }
-        md_bench = render_dataset_card(stats, repo_id="Asadbuilds/GanjinaUrdu", benchmark=benchmark)
+        md_bench = render_dataset_card(
+            stats,
+            repo_id="Asadbuilds/GanjinaUrdu",
+            benchmark=benchmark,
+            doi="10.57967/hf/0000",
+        )
         self.assertIn("Normalization and Tokenizer Benchmark", md_bench)
         self.assertIn("42,100", md_bench)
-        self.assertIn("13.62%", md_bench)
+        self.assertIn("Token count change", md_bench)
+        self.assertIn("-13.62%", md_bench)
+        self.assertIn("https://doi.org/10.57967/hf/0000", md_bench)
+        self.assertIn("doi    = {10.57967/hf/0000}", md_bench)
 
     def test_skip_docs_and_start_shard_and_normalization_impact(self) -> None:
         doc_a = (
@@ -163,6 +173,44 @@ class TestTier3AndCard(unittest.TestCase):
         self.assertEqual(impact["docs_modified_pct"], 100.0)
         self.assertEqual(impact["arabic_codepoints_fixed"], 4)
         self.assertEqual(impact["invisibles_stripped"], 1)
+
+    def test_preseeded_dedup_and_source_metadata(self) -> None:
+        doc_seeded = (
+            "یہ دستاویز پہلے سے ہب پر موجود ہے اور اسے دوبارہ شامل نہیں کیا جانا چاہیے تاکہ نقل سے بچا جا سکے۔ "
+            "اس میں اردو زبان کے قواعد، املا کی درستگی اور جملوں کی ساخت مکمل طور پر معیاری رکھی گئی ہے "
+            "تاکہ جدید لسانی ماڈلز کی تربیت میں کسی قسم کی تکرار شامل نہ ہو۔"
+        )
+        doc_new = (
+            "نئی سائنسی تحقیق کے مطابق تعلیمی اور تحقیقی مواد کی ڈیجیٹل حفاظت لسانی ترقی کے لیے "
+            "بنیادی اہمیت رکھتی ہے۔ معیاری اردو متن کی فراہمی جدید لسانی ماڈلز کی کارکردگی بہتر بناتی ہے "
+            "اور تحقیق کاروں کے لیے قابل اعتماد علمی ذخیرہ فراہم کرتی ہے۔"
+        )
+        seeded_hash = analyze_document(doc_seeded, tier="web_refined", min_chars=0).dedup_hash
+
+        hplt_records, hplt_summary = curate_tier3_stream(
+            raw_items=[{"text": doc_seeded}, {"text": doc_new}],
+            output_dir=PIPELINES_DIR,
+            source_name="hplt2_urd",
+            initial_seen_hashes={seeded_hash},
+            dry_run=True,
+        )
+        self.assertEqual(hplt_summary.seeded_dedup_hashes, 1)
+        self.assertEqual(hplt_summary.exact_duplicates_dropped, 1)
+        self.assertEqual(hplt_summary.total_passed, 1)
+        self.assertEqual(hplt_records[0]["license"], "CC0-1.0")
+        self.assertTrue(hplt_records[0]["is_permissive"])
+
+        cx_records, _ = curate_tier3_stream(
+            raw_items=[{"text": doc_new}],
+            output_dir=PIPELINES_DIR,
+            source_name="culturax_ur",
+            dry_run=True,
+        )
+        self.assertEqual(cx_records[0]["license"], "CulturaX-Research")
+        self.assertFalse(cx_records[0]["is_permissive"])
+
+        self.assertEqual(compute_size_category(647879), "100K<n<1M")
+        self.assertEqual(compute_size_category(1500000), "1M<n<10M")
 
 
 if __name__ == "__main__":
