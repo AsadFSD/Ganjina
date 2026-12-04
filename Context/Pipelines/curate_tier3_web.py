@@ -266,7 +266,34 @@ def _iter_upstream_stream(source: str) -> Iterator[dict[str, Any]]:
     from datasets import load_dataset  # Lazy cloud import
 
     if source == "madlad400_ur":
-        ds = load_dataset("allenai/MADLAD-400", "ur", split="clean", streaming=True)
+        from huggingface_hub import HfApi  # Lazy cloud import
+
+        api = HfApi(token=os.environ.get("HF_TOKEN"))
+        clean_paths: list[str] = []
+        for folder in ("data-v1p5/ur", "data/ur"):
+            try:
+                entries = api.list_repo_tree(
+                    "allenai/MADLAD-400",
+                    path_in_repo=folder,
+                    repo_type="dataset",
+                )
+            except Exception:
+                continue
+            found = sorted(
+                getattr(entry, "path", "")
+                for entry in entries
+                if "clean" in getattr(entry, "path", "")
+                and getattr(entry, "path", "").endswith(".jsonl.gz")
+            )
+            if found:
+                clean_paths = found
+                break
+
+        if not clean_paths:
+            raise RuntimeError("Could not find clean Urdu JSONL files in allenai/MADLAD-400.")
+
+        data_files = [f"hf://datasets/allenai/MADLAD-400/{p}" for p in clean_paths]
+        ds = load_dataset("json", data_files=data_files, split="train", streaming=True)
     else:
         ds = load_dataset("HuggingFaceFW/fineweb-2", "urd_Arab", split="train", streaming=True)
     for row in ds:
