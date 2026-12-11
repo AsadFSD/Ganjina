@@ -261,6 +261,11 @@ Zero-shot evaluation on `{evaluation_report.get('model_id', 'N/A')}` across **{e
     gold_quickstart = (
         f'\ngold = load_dataset("{repo_id}", "gold", split="train")' if has_gold else ""
     )
+    gold_tier_bullet = (
+        f"\n- **`gold` (High-Quality Subset):** `{int(stats.get('gold_docs', 0)):,}` high-purity (`>= 0.95`), high-quality (`score >= 4`) Urdu documents ready for direct LLM pretraining."
+        if has_gold
+        else ""
+    )
 
     doi_bullet = f"\n- **DOI:** https://doi.org/{clean_doi}" if clean_doi else ""
     doi_bibtex = f"  doi    = {{{clean_doi}}},\n" if clean_doi else ""
@@ -322,7 +327,7 @@ A cleaned, deduplicated Nastaliq Urdu (`urd_Arab`) text dataset organized into t
 
 - **`heritage` (Tier 1):** Public-domain Urdu idioms, proverbs, classical prose, and poetry with original diacritics kept intact.
 - **`knowledge` (Tier 2):** Cleaned Urdu Wikipedia and Wikibooks articles with short bot-stubs, reference footers, and wiki markup removed.
-- **`web_refined` (Tier 3):** Filtered, deduplicated, and PII-redacted Urdu web pages scored from `0 to 5` for text quality.
+- **`web_refined` (Tier 3):** Filtered, deduplicated, and PII-redacted Urdu web pages scored from `0 to 5` for text quality.{gold_tier_bullet}
 
 ## Quick Start
 
