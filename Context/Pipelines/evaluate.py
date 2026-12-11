@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import gc
 import json
 import math
 from pathlib import Path
@@ -124,8 +126,8 @@ def train_and_evaluate_variant(
     if tokenizer.pad_token is None:
         tokenizer.pad_token = tokenizer.eos_token
 
-    dtype = torch.bfloat16 if device == "cuda" and torch.cuda.is_bf16_supported() else torch.float32
-    model = AutoModelForCausalLM.from_pretrained(model_id, torch_dtype=dtype).to(device)
+    use_bf16 = device == "cuda" and torch.cuda.is_bf16_supported()
+    model = AutoModelForCausalLM.from_pretrained(model_id).to(device)
     model.train()
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
@@ -148,12 +150,23 @@ def train_and_evaluate_variant(
         labels[attention_mask == 0] = -100
 
         optimizer.zero_grad()
-        outputs = model(input_ids=input_ids, attention_mask=attention_mask, labels=labels)
+        autocast_ctx = (
+            torch.amp.autocast("cuda", dtype=torch.bfloat16)
+            if use_bf16
+            else contextlib.nullcontext()
+        )
+        with autocast_ctx:
+            outputs = model(input_ids=input_ids, attention_mask=attention_mask, labels=labels)
         outputs.loss.backward()
         optimizer.step()
         step += 1
 
-    return evaluate_causal_lm(model, tokenizer, eval_texts, max_length=max_length, device=device)
+    metrics = evaluate_causal_lm(model, tokenizer, eval_texts, max_length=max_length, device=device)
+    del model, optimizer
+    gc.collect()
+    if device == "cuda":
+        torch.cuda.empty_cache()
+    return metrics
 
 
 def main() -> None:

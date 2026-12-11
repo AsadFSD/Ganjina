@@ -284,7 +284,10 @@ configs:
 - config_name: default
   data_files:
   - split: train
-    path: data/*/*.parquet
+    path:
+    - data/tier1_heritage/*.parquet
+    - data/tier2_knowledge/*.parquet
+    - data/tier3_web_refined/*.parquet
 - config_name: heritage
   data_files:
   - split: train

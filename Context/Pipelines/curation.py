@@ -90,12 +90,28 @@ def resolve_wikimedia_config(dataset_id: str, fallback: str) -> str:
 
     try:
         configs = get_dataset_config_names(dataset_id)
-        ur_configs = sorted(c for c in configs if c.endswith(".ur"))
+        ur_configs = sorted(c for c in configs if c.endswith(".ur") or c == "ur")
         if ur_configs:
             return ur_configs[-1]
     except Exception:
         pass
     return fallback
+
+
+def resolve_wikimedia_ur_stream(
+    candidates: tuple[str, ...],
+) -> tuple[str, str] | None:
+    from datasets import get_dataset_config_names
+
+    for dataset_id in candidates:
+        try:
+            configs = get_dataset_config_names(dataset_id)
+        except Exception:
+            continue
+        ur_configs = sorted(c for c in configs if c.endswith(".ur") or c == "ur")
+        if ur_configs:
+            return dataset_id, ur_configs[-1]
+    return None
 
 
 def extract_text_and_title(item: dict[str, Any]) -> tuple[str, str]:
@@ -432,10 +448,16 @@ def main() -> None:
         min_chars = 80
         tier_dir = "tier1_heritage"
     elif args.source == "wikibooks":
-        config = resolve_wikimedia_config("wikimedia/wikibooks", "20231101.ur")
-        print(f"Streaming wikimedia/wikibooks ({config})...")
-        raw_items = iter_hf_stream("wikimedia/wikibooks", config)
-        source_name = "urwikibooks"
+        resolved = resolve_wikimedia_ur_stream(("wikimedia/wikibooks", "wikimedia/wikisource"))
+        if resolved is None:
+            print("No Urdu config found in wikimedia/wikibooks or wikimedia/wikisource; skipping.")
+            raw_items = iter(())
+            source_name = "urwikibooks"
+        else:
+            ds_id, config = resolved
+            print(f"Streaming {ds_id} ({config})...")
+            raw_items = iter_hf_stream(ds_id, config)
+            source_name = "urwikibooks" if "wikibooks" in ds_id else "urwikisource"
         default_tier = args.tier or "knowledge"
         default_register = "educational"
         default_domain = "education"

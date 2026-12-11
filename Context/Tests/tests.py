@@ -618,6 +618,8 @@ class TestGanjinaV2Suite(unittest.TestCase):
         )
         self.assertTrue(md.startswith("---\n"))
         self.assertIn("size_categories:\n- 1M<n<10M", md)
+        self.assertIn("- data/tier1_heritage/*.parquet", md)
+        self.assertNotIn("data/*/*.parquet", md)
         self.assertIn("config_name: gold", md)
         self.assertIn("1,648,861", md)
         self.assertIn("Token count change", md)
