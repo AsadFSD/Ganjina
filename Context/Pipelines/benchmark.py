@@ -1,9 +1,3 @@
-"""Ganjina Empirical Audit & Tokenizer Fertility Benchmark.
-
-Quantifies how Ganjina Standard v1.0 reduces Arabic/Persian codepoint leakage,
-invisible-character noise, PII exposure, and LLM tokenizer fragmentation.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -17,16 +11,15 @@ PIPELINES_DIR = Path(__file__).resolve().parent
 if str(PIPELINES_DIR) not in sys.path:
     sys.path.insert(0, str(PIPELINES_DIR))
 
-from ganjina_normalizer import analyze_document  # noqa: E402
+from normalizer import analyze_document
 
-_RE_NON_URDU_CODEPOINTS = re.compile(r"[\u0643\u06aa\u064a\u0649\u0647\u06d5\u06c0\u0629]")
-_RE_INVISIBLES = re.compile(
+NON_URDU_CODEPOINTS_RE = re.compile(r"[\u0643\u06aa\u064a\u0649\u0647\u06d5\u06c0\u0629]")
+INVISIBLES_RE = re.compile(
     r"[\ufeff\u00ad\u200d\u200e\u200f\u202a-\u202e\u2066-\u2069]"
 )
 
 
 def compute_normalization_impact(raw_texts: list[str]) -> dict[str, Any]:
-    """Measure exact character-level cleanup metrics across raw Urdu documents."""
     docs_sampled = len(raw_texts)
     if docs_sampled == 0:
         return {
@@ -45,8 +38,8 @@ def compute_normalization_impact(raw_texts: list[str]) -> dict[str, Any]:
     purity_sum = 0.0
 
     for raw in raw_texts:
-        arabic_fixed += len(_RE_NON_URDU_CODEPOINTS.findall(raw))
-        invisibles_stripped += len(_RE_INVISIBLES.findall(raw))
+        arabic_fixed += len(NON_URDU_CODEPOINTS_RE.findall(raw))
+        invisibles_stripped += len(INVISIBLES_RE.findall(raw))
         res = analyze_document(raw, tier="web_refined", min_chars=0)
         if res.normalized_text != raw.strip():
             modified_docs += 1
@@ -68,8 +61,7 @@ def benchmark_tokenizer_fertility(
     norm_texts: list[str],
     tokenizer_id: str = "Qwen/Qwen2.5-0.5B",
 ) -> dict[str, Any]:
-    """Compare tokens-per-word fertility before vs. after Ganjina v1.0 normalization."""
-    from transformers import AutoTokenizer  # Lazy cloud import
+    from transformers import AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(tokenizer_id)
 
@@ -99,20 +91,44 @@ def benchmark_tokenizer_fertility(
     }
 
 
-def _run_cli() -> None:
+def compare_tokenizers(texts: list[str], tokenizer_ids: list[str]) -> list[dict[str, Any]]:
+    from transformers import AutoTokenizer
+
+    total_words = sum(len(t.split()) for t in texts) or 1
+    total_chars = sum(len(t) for t in texts) or 1
+    rows: list[dict[str, Any]] = []
+
+    for tok_id in tokenizer_ids:
+        tok = AutoTokenizer.from_pretrained(tok_id)
+        total_tokens = sum(
+            len(ids) for ids in tok(texts, add_special_tokens=False)["input_ids"]
+        )
+        rows.append(
+            {
+                "tokenizer_id": tok_id,
+                "total_tokens": int(total_tokens),
+                "tokens_per_word": round(total_tokens / total_words, 4),
+                "chars_per_token": round(total_chars / max(total_tokens, 1), 4),
+            }
+        )
+    return rows
+
+
+def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Benchmark Ganjina v1.0 normalization & tokenizer fertility on FineWeb-2 Urdu."
+        description="Benchmark Ganjina v2.0 normalization & tokenizer fertility on FineWeb-2 Urdu."
     )
     parser.add_argument("--max-docs", type=int, default=2000)
     parser.add_argument("--tokenizer", default="Qwen/Qwen2.5-0.5B")
+    parser.add_argument("--extra-tokenizers", nargs="*", default=[])
     parser.add_argument(
         "--output-json",
         type=Path,
-        default=Path("ganjina_out/benchmark_report.json"),
+        default=Path("output/benchmark-report.json"),
     )
     args = parser.parse_args()
 
-    from datasets import load_dataset  # Lazy cloud import
+    from datasets import load_dataset
 
     print(f"Sampling {args.max_docs} raw docs from HuggingFaceFW/fineweb-2 (urd_Arab)...")
     ds = load_dataset("HuggingFaceFW/fineweb-2", "urd_Arab", split="train", streaming=True)
@@ -128,7 +144,13 @@ def _run_cli() -> None:
     norm_texts = [analyze_document(t, tier="web_refined", min_chars=0).normalized_text for t in raw_texts]
     fertility = benchmark_tokenizer_fertility(raw_texts, norm_texts, tokenizer_id=args.tokenizer)
 
-    report = {**impact, **fertility}
+    report: dict[str, Any] = {**impact, **fertility}
+    if args.extra_tokenizers:
+        report["tokenizer_comparison"] = compare_tokenizers(
+            norm_texts,
+            [args.tokenizer, *args.extra_tokenizers],
+        )
+
     args.output_json.parent.mkdir(parents=True, exist_ok=True)
     report_str = json.dumps(report, ensure_ascii=False, indent=2)
     args.output_json.write_text(report_str, encoding="utf-8")
@@ -136,4 +158,4 @@ def _run_cli() -> None:
 
 
 if __name__ == "__main__":
-    _run_cli()
+    main()

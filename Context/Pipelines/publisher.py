@@ -1,10 +1,3 @@
-"""Ganjina Phase 5 - Live Shard Inspector and Hugging Face Dataset Card Publisher.
-
-Inspects all Parquet shards currently hosted in a Hugging Face dataset repo,
-computes live per-tier corpus statistics, renders a Hugging Face Dataset Card
-(README.md) with Dataset Viewer configs, and pushes it to the Hub.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -20,15 +13,28 @@ PIPELINES_DIR = Path(__file__).resolve().parent
 if str(PIPELINES_DIR) not in sys.path:
     sys.path.insert(0, str(PIPELINES_DIR))
 
-from curate_tier1_tier2 import DEFAULT_REPO_ID  # noqa: E402
-from ganjina_normalizer import STANDARD_VERSION  # noqa: E402
+from curation import DEFAULT_REPO_ID
+from normalizer import STANDARD_VERSION
+
+
+def compute_size_category(total_docs: int) -> str:
+    if total_docs < 1_000:
+        return "n<1K"
+    if total_docs < 10_000:
+        return "1K<n<10K"
+    if total_docs < 100_000:
+        return "10K<n<100K"
+    if total_docs < 1_000_000:
+        return "100K<n<1M"
+    if total_docs < 10_000_000:
+        return "1M<n<10M"
+    return "10M<n<100M"
 
 
 def compute_hub_stats(repo_id: str) -> dict[str, Any]:
-    """Download Parquet shards from Hugging Face Hub to temp dir and aggregate stats."""
-    from huggingface_hub import HfApi, hf_hub_download  # Lazy cloud import
-    import pyarrow.compute as pc  # Lazy cloud import
-    import pyarrow.parquet as pq  # Lazy cloud import
+    from huggingface_hub import HfApi, hf_hub_download
+    import pyarrow.compute as pc
+    import pyarrow.parquet as pq
 
     token = os.environ.get("HF_TOKEN")
     api = HfApi(token=token)
@@ -45,6 +51,8 @@ def compute_hub_stats(repo_id: str) -> dict[str, Any]:
         }
     )
     quality_counts: Counter[str] = Counter()
+    gold_docs = 0
+    has_gold_split = False
 
     with tempfile.TemporaryDirectory() as tmpdir:
         for rel_path in parquet_files:
@@ -67,6 +75,11 @@ def compute_hub_stats(repo_id: str) -> dict[str, Any]:
                 ],
             )
             if table.num_rows == 0:
+                continue
+
+            if rel_path.startswith("data/gold/"):
+                has_gold_split = True
+                gold_docs += int(table.num_rows)
                 continue
 
             tiers = table["tier"].to_pylist()
@@ -100,6 +113,8 @@ def compute_hub_stats(repo_id: str) -> dict[str, Any]:
     total_docs = totals["docs"]
     return {
         "parquet_files_count": len(parquet_files),
+        "has_gold_split": has_gold_split,
+        "gold_docs": gold_docs,
         "tiers": formatted_tiers,
         "quality_distribution": dict(sorted(quality_counts.items())),
         "totals": {
@@ -114,33 +129,20 @@ def compute_hub_stats(repo_id: str) -> dict[str, Any]:
     }
 
 
-def compute_size_category(total_docs: int) -> str:
-    """Return standard Hugging Face size_categories tag for total document count."""
-    if total_docs < 1_000:
-        return "n<1K"
-    if total_docs < 10_000:
-        return "1K<n<10K"
-    if total_docs < 100_000:
-        return "10K<n<100K"
-    if total_docs < 1_000_000:
-        return "100K<n<1M"
-    if total_docs < 10_000_000:
-        return "1M<n<10M"
-    return "10M<n<100M"
-
-
 def render_dataset_card(
     stats: dict[str, Any],
     repo_id: str = DEFAULT_REPO_ID,
     benchmark: dict[str, Any] | None = None,
+    tokenizer_report: dict[str, Any] | None = None,
+    evaluation_report: dict[str, Any] | None = None,
     doi: str | None = None,
 ) -> str:
-    """Render a complete Hugging Face Dataset Card (README.md) with YAML configs."""
     tiers = stats.get("tiers", {})
     totals = stats.get("totals", {})
     q_dist = stats.get("quality_distribution", {})
     size_category = compute_size_category(int(totals.get("docs", 0)))
     clean_doi = doi.strip() if isinstance(doi, str) and doi.strip() else None
+    has_gold = bool(stats.get("has_gold_split", False))
 
     rows_md: list[str] = []
     tier_labels = {
@@ -199,6 +201,67 @@ Measured on **{benchmark.get('docs_sampled', 0):,}** raw Urdu web documents (`Hu
 | Token count change | **{delta_pct:+.2f}%** ({delta_tokens:+,} tokens) |
 """
 
+    tokenizer_section = ""
+    if tokenizer_report:
+        base = tokenizer_report.get("baseline", {})
+        native = tokenizer_report.get("native", {})
+        tokenizer_section = f"""
+---
+
+## Native Urdu Tokenizer Benchmark
+
+Trained on **{tokenizer_report.get('train_docs', 0):,}** high-quality Ganjina documents (`vocab_size={tokenizer_report.get('vocab_size', 0):,}`) and evaluated on **{tokenizer_report.get('eval_docs', 0):,}** documents:
+
+| Tokenizer | Tokens per Word | Chars per Token | Total Tokens |
+| :--- | ---: | ---: | ---: |
+| `{base.get('tokenizer', 'baseline')}` | {base.get('tokens_per_word', 0.0):.4f} | {base.get('chars_per_token', 0.0):.4f} | {base.get('tokens', 0):,} |
+| `{native.get('tokenizer', 'native')}` | {native.get('tokens_per_word', 0.0):.4f} | {native.get('chars_per_token', 0.0):.4f} | {native.get('tokens', 0):,} |
+
+- Fertility reduction: **{tokenizer_report.get('fertility_improvement_pct', 0.0):.2f}%** fewer tokens per word
+"""
+
+    evaluation_section = ""
+    if evaluation_report:
+        raw_m = evaluation_report.get("raw_web", {})
+        gan_m = evaluation_report.get("ganjina_curated", {})
+        if raw_m and gan_m:
+            evaluation_section = f"""
+---
+
+## Language Model Evaluation
+
+Controlled A/B pretraining evaluation on `{evaluation_report.get('model_id', 'N/A')}` (`{evaluation_report.get('steps', 0)}` steps, `{evaluation_report.get('eval_docs', 0)}` held-out documents):
+
+| Training Corpus | Perplexity | Bits per Byte |
+| :--- | ---: | ---: |
+| Raw Web Urdu | {raw_m.get('perplexity', 0.0):.4f} | {raw_m.get('bits_per_byte', 0.0):.4f} |
+| Ganjina Curated Urdu | {gan_m.get('perplexity', 0.0):.4f} | {gan_m.get('bits_per_byte', 0.0):.4f} |
+
+- Perplexity improvement: **{evaluation_report.get('ppl_reduction_pct', 0.0):.2f}%**
+- Bits per byte improvement: **{evaluation_report.get('bpb_reduction_pct', 0.0):.2f}%**
+"""
+        elif gan_m:
+            evaluation_section = f"""
+---
+
+## Language Model Evaluation
+
+Zero-shot evaluation on `{evaluation_report.get('model_id', 'N/A')}` across **{evaluation_report.get('eval_docs', 0):,}** held-out Ganjina documents:
+
+- Perplexity: **{gan_m.get('perplexity', 0.0):.4f}**
+- Bits per byte: **{gan_m.get('bits_per_byte', 0.0):.4f}**
+"""
+
+    gold_config_yaml = """- config_name: gold
+  data_files:
+  - split: train
+    path: data/gold/*.parquet
+""" if has_gold else ""
+
+    gold_quickstart = (
+        f'\ngold = load_dataset("{repo_id}", "gold", split="train")' if has_gold else ""
+    )
+
     doi_bullet = f"\n- **DOI:** https://doi.org/{clean_doi}" if clean_doi else ""
     doi_bibtex = f"  doi    = {{{clean_doi}}},\n" if clean_doi else ""
 
@@ -234,7 +297,7 @@ configs:
   data_files:
   - split: train
     path: data/tier3_web_refined/*.parquet
----
+{gold_config_yaml}---
 
 # Ganjina-Urdu
 
@@ -249,13 +312,13 @@ A cleaned, deduplicated Nastaliq Urdu (`urd_Arab`) text dataset organized into t
 | Tier | Documents | Words | Characters | Permissive Docs (`is_permissive=true`) | Mean Script Purity |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 {stats_table}
-{quality_section}{benchmark_section}
+{quality_section}{benchmark_section}{tokenizer_section}{evaluation_section}
 ---
 
 ## Tiers
 
-- **`heritage` (Tier 1):** Public-domain Urdu idioms, proverbs, and classical poetry with original diacritics kept intact.
-- **`knowledge` (Tier 2):** Cleaned Urdu Wikipedia articles with short bot-stubs, reference footers, and wiki markup removed.
+- **`heritage` (Tier 1):** Public-domain Urdu idioms, proverbs, classical prose, and poetry with original diacritics kept intact.
+- **`knowledge` (Tier 2):** Cleaned Urdu Wikipedia and Wikibooks articles with short bot-stubs, reference footers, and wiki markup removed.
 - **`web_refined` (Tier 3):** Filtered, deduplicated, and PII-redacted Urdu web pages scored from `0 to 5` for text quality.
 
 ## Quick Start
@@ -263,16 +326,9 @@ A cleaned, deduplicated Nastaliq Urdu (`urd_Arab`) text dataset organized into t
 ```python
 from datasets import load_dataset
 
-# Load all tiers
 ds = load_dataset("{repo_id}", split="train")
-
-# Load a single tier ("heritage", "knowledge", or "web_refined")
-heritage = load_dataset("{repo_id}", "heritage", split="train")
-
-# Keep only permissive-licensed rows (CC0 / ODC-By / Public Domain)
+heritage = load_dataset("{repo_id}", "heritage", split="train"){gold_quickstart}
 permissive = ds.filter(lambda x: x["is_permissive"])
-
-# Keep only higher-quality web/text rows (score >= 4)
 high_quality = ds.filter(lambda x: x["quality_score"] >= 4)
 ```
 
@@ -282,7 +338,7 @@ high_quality = ds.filter(lambda x: x["quality_score"] >= 4)
 
 - Unified mismatched Arabic and Persian characters into standard Urdu script while keeping Bari Yeh and aspirated Do-Chashmee Heh untouched.
 - Removed invisible control characters, stray directional marks, and trailing web/wiki boilerplate while keeping valid inner-word ZWNJ breaks.
-- Filtered out non-Urdu passages (Arabic, Persian, and high-repetition spam) and deduplicated rows using diacritic-stripped hashes.
+- Filtered out non-Urdu passages (Arabic, Persian, OCR garble, and high-repetition spam) and deduplicated rows using diacritic-stripped hashes.
 - Masked personal emails, phone numbers, CNIC numbers, and IP addresses.
 
 ---
@@ -313,8 +369,7 @@ Each row keeps its original upstream `license` label and an `is_permissive` flag
 
 
 def publish_card_to_hub(card_markdown: str, repo_id: str) -> None:
-    """Upload README.md Dataset Card to Hugging Face Hub using HF_TOKEN env var."""
-    from huggingface_hub import HfApi  # Lazy cloud import
+    from huggingface_hub import HfApi
 
     token = os.environ.get("HF_TOKEN")
     if not token:
@@ -331,7 +386,13 @@ def publish_card_to_hub(card_markdown: str, repo_id: str) -> None:
     print(f"Published Dataset Card -> https://huggingface.co/datasets/{repo_id}")
 
 
-def _run_cli() -> None:
+def load_optional_json(path: Path | None) -> dict[str, Any] | None:
+    if path and path.exists():
+        return json.loads(path.read_text(encoding="utf-8"))
+    return None
+
+
+def main() -> None:
     parser = argparse.ArgumentParser(
         description="Compute live stats on HF Hub shards and publish Dataset Card."
     )
@@ -339,30 +400,28 @@ def _run_cli() -> None:
     parser.add_argument(
         "--output-path",
         type=Path,
-        default=Path("Context/Release/HF_README.md"),
+        default=Path("Context/Release/dataset-card.md"),
     )
-    parser.add_argument(
-        "--benchmark-json",
-        type=Path,
-        default=None,
-        help="Optional benchmark_report.json from benchmark_tokenizer_and_audit.py.",
-    )
-    parser.add_argument(
-        "--doi",
-        default=None,
-        help="Optional DataCite DOI string (e.g. 10.57967/hf/0000) to include in card and BibTeX.",
-    )
+    parser.add_argument("--benchmark-json", type=Path, default=None)
+    parser.add_argument("--tokenizer-json", type=Path, default=None)
+    parser.add_argument("--evaluation-json", type=Path, default=None)
+    parser.add_argument("--doi", default=None)
     parser.add_argument("--push-to-hub", action="store_true")
     args = parser.parse_args()
 
-    benchmark = None
-    if args.benchmark_json and args.benchmark_json.exists():
-        benchmark = json.loads(args.benchmark_json.read_text(encoding="utf-8"))
+    benchmark = load_optional_json(args.benchmark_json)
+    tokenizer_report = load_optional_json(args.tokenizer_json)
+    evaluation_report = load_optional_json(args.evaluation_json)
 
     print(f"Inspecting Parquet shards in {args.repo_id}...")
     stats = compute_hub_stats(args.repo_id)
     card = render_dataset_card(
-        stats, repo_id=args.repo_id, benchmark=benchmark, doi=args.doi
+        stats,
+        repo_id=args.repo_id,
+        benchmark=benchmark,
+        tokenizer_report=tokenizer_report,
+        evaluation_report=evaluation_report,
+        doi=args.doi,
     )
 
     args.output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -375,4 +434,4 @@ def _run_cli() -> None:
 
 
 if __name__ == "__main__":
-    _run_cli()
+    main()

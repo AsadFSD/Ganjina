@@ -1,11 +1,3 @@
-"""Ganjina Tier 3 (Refined Open Web) Streaming Curation & Quality-Scoring Pipeline.
-
-Streams open web Urdu corpora (FineWeb-2 urd_Arab and MADLAD-400 ur), applies
-Ganjina Standard v1.0 normalization, PII redaction, two-stage deduplication,
-and either deterministic heuristic or Colab Pro GPU neural 0-5 quality scoring,
-then writes and uploads zstd Parquet shards directly to Hugging Face Hub.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -17,15 +9,14 @@ import os
 from pathlib import Path
 import re
 import sys
-import tempfile
 from typing import Any, Iterable, Iterator
 
 PIPELINES_DIR = Path(__file__).resolve().parent
 if str(PIPELINES_DIR) not in sys.path:
     sys.path.insert(0, str(PIPELINES_DIR))
 
-from curate_tier1_tier2 import DEFAULT_REPO_ID, get_pyarrow_schema  # noqa: E402
-from ganjina_normalizer import (  # noqa: E402
+from curation import DEFAULT_REPO_ID, get_pyarrow_schema, load_hub_dedup_hashes
+from normalizer import (
     STANDARD_VERSION,
     analyze_document,
     build_ganjina_record,
@@ -33,16 +24,25 @@ from ganjina_normalizer import (  # noqa: E402
 )
 
 SOURCE_METADATA: dict[str, tuple[str, bool]] = {
-    "fineweb2_urd": ("ODC-By-1.0", True),
-    "madlad400_ur": ("ODC-By-1.0", True),
-    "hplt2_urd": ("CC0-1.0", True),
-    "culturax_ur": ("CulturaX-Research", False),
+    "fineweb2": ("ODC-By-1.0", True),
+    "fineweb2-urd": ("ODC-By-1.0", True),
+    "madlad400": ("ODC-By-1.0", True),
+    "hplt2": ("CC0-1.0", True),
+    "culturax": ("CulturaX-Research", False),
 }
 
-_RE_URL = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
-_RE_SENTENCE_END = re.compile(r"[۔؟!]")
+SHARD_PREFIXES: dict[str, str] = {
+    "fineweb2": "fineweb2_urd",
+    "fineweb2-urd": "fineweb2_urd",
+    "madlad400": "madlad400_ur",
+    "hplt2": "hplt2_urd",
+    "culturax": "culturax_ur",
+}
 
-_POSITIVE_URDU_ANCHORS = [
+URL_RE = re.compile(r"https?://\S+|www\.\S+", re.IGNORECASE)
+SENTENCE_END_RE = re.compile(r"[۔؟!]")
+
+POSITIVE_URDU_ANCHORS = [
     "passage: اردو ادب اور لسانیات کی تاریخ میں نثر نگاری نے سادگی، روانی اور فکری گہرائی اختیار کی جس سے علمی اور سائنسی موضوعات کی تفہیم ممکن ہوئی۔",
     "passage: سائنسی طریقہ کار میں مشاہدہ، تجربہ اور تجزیہ بنیادی حیثیت رکھتے ہیں تاکہ فطری قوانین کو درست انداز میں سمجھا جا سکے۔",
     "passage: پاکستان اور جنوبی ایشیا کی تاریخ میں تعلیمی اداروں، کتب خانوں اور تحقیقی مراکز نے علم و دانش کے فروغ میں کلیدی کردار ادا کیا۔",
@@ -51,7 +51,7 @@ _POSITIVE_URDU_ANCHORS = [
     "passage: ماحولیاتی تحفظ اور صاف توانائی کے منصوبے آنے والی نسلوں کے لیے پائیدار مستقبل کی ضمانت فراہم کرتے ہیں۔",
 ]
 
-_NEGATIVE_URDU_ANCHORS = [
+NEGATIVE_URDU_ANCHORS = [
     "passage: یہاں کلک کریں ابھی خریدیں مفت آفر محدود وقت کے لیے ڈسکاؤنٹ کوڈ شیئر کریں سبسکرائب کریں۔",
     "passage: بریکنگ نیوز وائرل ویڈیو دیکھ کر آپ حیران رہ جائیں گے مزید جاننے کے لیے نیچے لنک پر کلک کریں۔",
     "passage: لاگ ان سائن اپ پاس ورڈ بھول گئے ہوم پیج پرائیویسی پالیسی شرائط و ضوابط تمام حقوق محفوظ ہیں۔",
@@ -63,8 +63,6 @@ _NEGATIVE_URDU_ANCHORS = [
 
 @dataclass
 class Tier3AuditSummary:
-    """Aggregate audit metrics for a Tier 3 streaming run."""
-
     source: str
     scorer: str = "heuristic"
     tier: str = "web_refined"
@@ -91,11 +89,10 @@ def score_urdu_quality(
     script_purity: float,
     urdu_marker_hits: int,
 ) -> int:
-    """Assign a deterministic 0-5 Urdu linguistic & educational quality score."""
     if not text or script_purity < 0.80:
         return 0
 
-    urls = _RE_URL.findall(text)
+    urls = URL_RE.findall(text)
     if len(urls) >= 4:
         return 0
 
@@ -122,7 +119,7 @@ def score_urdu_quality(
     if ttr < 0.25 or (len(non_empty_lines) >= 6 and avg_line_len < 25):
         return 1
 
-    sentence_marks = len(_RE_SENTENCE_END.findall(text))
+    sentence_marks = len(SENTENCE_END_RE.findall(text))
     paragraphs = len([p for p in text.split("\n\n") if len(p.strip()) >= 60])
     substantial_lines = len([l for l in non_empty_lines if len(l) >= 60])
     has_multi_block_structure = paragraphs >= 2 or substantial_lines >= 3
@@ -149,63 +146,53 @@ def score_urdu_quality(
     ):
         return 4
 
-    if (
-        word_count >= 60
-        and script_purity >= 0.90
-        and ttr >= 0.35
-        and urdu_marker_hits >= 4
-        and sentence_marks >= 1
-    ):
+    if word_count >= 60 and script_purity >= 0.90 and urdu_marker_hits >= 3:
         return 3
 
     return 2
 
 
 class UrduGPUQualityScorer:
-    """GPU-accelerated semantic quality scorer using multilingual-e5-small anchors."""
-
     def __init__(self, model_id: str = "intfloat/multilingual-e5-small") -> None:
-        import torch  # Lazy cloud import
-        import torch.nn.functional as F  # Lazy cloud import
-        from transformers import AutoModel, AutoTokenizer  # Lazy cloud import
+        import torch
+        import torch.nn.functional as F
+        from transformers import AutoModel, AutoTokenizer
 
-        self._torch = torch
-        self._F = F
+        self.torch = torch
+        self.F = F
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
         self.tokenizer = AutoTokenizer.from_pretrained(model_id)
         self.model = AutoModel.from_pretrained(model_id).to(self.device)
         self.model.eval()
+        self.pos_emb = self.encode(POSITIVE_URDU_ANCHORS).mean(dim=0, keepdim=True)
+        self.pos_emb = F.normalize(self.pos_emb, p=2, dim=-1)
+        self.neg_emb = self.encode(NEGATIVE_URDU_ANCHORS).mean(dim=0, keepdim=True)
+        self.neg_emb = F.normalize(self.neg_emb, p=2, dim=-1)
         print(f"Loaded GPU quality scorer ({model_id}) on {self.device}.")
 
-        self._pos_emb = self._embed_texts(_POSITIVE_URDU_ANCHORS)
-        self._neg_emb = self._embed_texts(_NEGATIVE_URDU_ANCHORS)
-
-    def _embed_texts(self, texts: list[str]) -> Any:
-        torch = self._torch
-        F = self._F
-        encoded = self.tokenizer(
-            texts,
-            padding=True,
-            truncation=True,
-            max_length=512,
-            return_tensors="pt",
-        ).to(self.device)
-        with torch.no_grad():
-            out = self.model(**encoded)
-            mask = encoded["attention_mask"].unsqueeze(-1).expand(out.last_hidden_state.size()).float()
-            summed = (out.last_hidden_state * mask).sum(dim=1)
-            counts = mask.sum(dim=1).clamp(min=1e-9)
-            pooled = summed / counts
-            return F.normalize(pooled, p=2, dim=1)
+    def encode(self, texts: list[str]):
+        with self.torch.no_grad():
+            inputs = self.tokenizer(
+                texts,
+                padding=True,
+                truncation=True,
+                max_length=256,
+                return_tensors="pt",
+            ).to(self.device)
+            outputs = self.model(**inputs)
+            mask = inputs["attention_mask"].unsqueeze(-1).expand(outputs.last_hidden_state.size()).float()
+            summed = self.torch.sum(outputs.last_hidden_state * mask, 1)
+            counts = self.torch.clamp(mask.sum(1), min=1e-9)
+            emb = summed / counts
+            return self.F.normalize(emb, p=2, dim=-1)
 
     def score_batch(self, texts: list[str], heuristic_scores: list[int]) -> list[int]:
-        """Combine structural heuristic scores with E5 semantic quality margin."""
         if not texts:
             return []
-        passages = [f"passage: {t[:1500]}" for t in texts]
-        doc_emb = self._embed_texts(passages)
-        pos_sim = (doc_emb @ self._pos_emb.T).mean(dim=1)
-        neg_sim = (doc_emb @ self._neg_emb.T).mean(dim=1)
+        queries = [f"passage: {t[:1200]}" for t in texts]
+        emb = self.encode(queries)
+        pos_sim = self.torch.matmul(emb, self.pos_emb.T).squeeze(-1)
+        neg_sim = self.torch.matmul(emb, self.neg_emb.T).squeeze(-1)
         margins = (pos_sim - neg_sim).detach().cpu().tolist()
 
         final_scores: list[int] = []
@@ -223,38 +210,37 @@ class UrduGPUQualityScorer:
 
 
 def compute_prefix_hash(text: str, prefix_len: int = 200) -> str:
-    """Compute SHA-256 hex digest of the first prefix_len normalized characters."""
     cleaned = re.sub(r"\s+", " ", strip_diacritics(text)).strip()[:prefix_len]
     return hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:32]
 
 
-def _write_and_maybe_upload_shard(
+def write_and_maybe_upload_shard(
     batch: list[dict[str, Any]],
     output_dir: Path,
     shard_idx: int,
-    source_name: str,
+    shard_prefix: str,
     push_to_hub: bool,
     repo_id: str,
     cleanup_shards: bool,
+    hub_subfolder: str = "data/tier3_web_refined",
 ) -> Path:
-    """Write a single zstd Parquet shard and optionally upload it immediately."""
-    import pyarrow as pa  # Lazy cloud import
-    import pyarrow.parquet as pq  # Lazy cloud import
+    import pyarrow as pa
+    import pyarrow.parquet as pq
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    shard_path = output_dir / f"{source_name}-{shard_idx:05d}.parquet"
+    shard_path = output_dir / f"{shard_prefix}-{shard_idx:05d}.parquet"
     table = pa.Table.from_pylist(batch, schema=get_pyarrow_schema())
     pq.write_table(table, shard_path, compression="zstd")
 
     if push_to_hub:
-        from huggingface_hub import HfApi  # Lazy cloud import
+        from huggingface_hub import HfApi
 
         token = os.environ.get("HF_TOKEN")
         if not token:
             raise RuntimeError(
                 "HF_TOKEN environment variable is required when --push-to-hub is set."
             )
-        path_in_repo = f"data/tier3_web_refined/{shard_path.name}"
+        path_in_repo = f"{hub_subfolder}/{shard_path.name}"
         api = HfApi(token=token)
         api.upload_file(
             path_or_fileobj=str(shard_path),
@@ -270,43 +256,11 @@ def _write_and_maybe_upload_shard(
     return shard_path
 
 
-def load_hub_dedup_hashes(repo_id: str) -> set[str]:
-    """Load existing dedup_hash values from Parquet shards already on Hugging Face Hub."""
-    from huggingface_hub import HfApi, hf_hub_download  # Lazy cloud import
-    import pyarrow.parquet as pq  # Lazy cloud import
+def iter_upstream_stream(source: str) -> Iterator[dict[str, Any]]:
+    from datasets import load_dataset
 
-    token = os.environ.get("HF_TOKEN")
-    api = HfApi(token=token)
-    files = api.list_repo_files(repo_id=repo_id, repo_type="dataset")
-    parquet_files = sorted(f for f in files if f.startswith("data/") and f.endswith(".parquet"))
-
-    seen: set[str] = set()
-    with tempfile.TemporaryDirectory() as tmpdir:
-        for rel_path in parquet_files:
-            local_path = hf_hub_download(
-                repo_id=repo_id,
-                filename=rel_path,
-                repo_type="dataset",
-                token=token,
-                local_dir=tmpdir,
-            )
-            table = pq.read_table(local_path, columns=["dedup_hash"])
-            for value in table["dedup_hash"].to_pylist():
-                if isinstance(value, str) and value:
-                    seen.add(value)
-
-    print(
-        f"Loaded {len(seen):,} existing dedup hashes from {len(parquet_files)} shards in {repo_id}."
-    )
-    return seen
-
-
-def _iter_upstream_stream(source: str) -> Iterator[dict[str, Any]]:
-    """Stream supported Tier 3 web datasets from Hugging Face."""
-    from datasets import load_dataset  # Lazy cloud import
-
-    if source == "madlad400_ur":
-        from huggingface_hub import HfApi  # Lazy cloud import
+    if source == "madlad400":
+        from huggingface_hub import HfApi
 
         api = HfApi(token=os.environ.get("HF_TOKEN"))
         clean_paths: list[str] = []
@@ -334,9 +288,9 @@ def _iter_upstream_stream(source: str) -> Iterator[dict[str, Any]]:
 
         data_files = [f"hf://datasets/allenai/MADLAD-400/{p}" for p in clean_paths]
         ds = load_dataset("json", data_files=data_files, split="train", streaming=True)
-    elif source == "hplt2_urd":
+    elif source == "hplt2":
         ds = load_dataset("HPLT/HPLT2.0_cleaned", "urd_Arab", split="train", streaming=True)
-    elif source == "culturax_ur":
+    elif source == "culturax":
         ds = load_dataset(
             "uonlp/CulturaX",
             "ur",
@@ -353,7 +307,7 @@ def _iter_upstream_stream(source: str) -> Iterator[dict[str, Any]]:
 def curate_tier3_stream(
     raw_items: Iterable[dict[str, Any]],
     output_dir: Path,
-    source_name: str = "fineweb2_urd",
+    source_name: str = "fineweb2",
     min_chars: int = 200,
     min_quality: int = 2,
     max_docs: int | None = 100000,
@@ -367,12 +321,15 @@ def curate_tier3_stream(
     repo_id: str = DEFAULT_REPO_ID,
     cleanup_shards: bool = False,
     initial_seen_hashes: set[str] | None = None,
+    gold_only: bool = False,
 ) -> tuple[list[dict[str, Any]], Tier3AuditSummary]:
-    """Stream, normalize, deduplicate, quality-score, and shard Tier 3 web documents."""
     gpu_scorer = UrduGPUQualityScorer() if scorer_mode == "gpu" else None
     default_license, default_permissive = SOURCE_METADATA.get(
         source_name, ("ODC-By-1.0", True)
     )
+    shard_prefix = SHARD_PREFIXES.get(source_name, source_name)
+    effective_min_quality = max(min_quality, 4) if gold_only else min_quality
+    hub_subfolder = "data/gold" if gold_only else "data/tier3_web_refined"
 
     seen_exact: set[str] = set(initial_seen_hashes) if initial_seen_hashes else set()
     seen_prefix: set[str] = set()
@@ -395,23 +352,24 @@ def curate_tier3_stream(
     total_words = 0
     shards_written = 0
 
-    def _flush_shard_if_ready(force: bool = False) -> None:
+    def flush_shard_if_ready(force: bool = False) -> None:
         nonlocal shards_written
         while len(buffer) >= shard_size or (force and buffer):
             take = buffer[:shard_size]
             del buffer[:shard_size]
-            _write_and_maybe_upload_shard(
+            write_and_maybe_upload_shard(
                 batch=take,
                 output_dir=output_dir,
                 shard_idx=start_shard + shards_written,
-                source_name=source_name,
+                shard_prefix=shard_prefix,
                 push_to_hub=push_to_hub,
                 repo_id=repo_id,
                 cleanup_shards=cleanup_shards,
+                hub_subfolder=hub_subfolder,
             )
             shards_written += 1
 
-    def _finalize_candidates() -> None:
+    def finalize_candidates() -> None:
         nonlocal total_passed, low_quality, purity_sum, total_chars, total_words
         if not pending_candidates:
             return
@@ -427,7 +385,7 @@ def curate_tier3_stream(
         for (result, item, _), q_score in zip(pending_candidates, scores):
             if max_docs is not None and total_passed >= max_docs:
                 break
-            if q_score < min_quality:
+            if q_score < effective_min_quality or (gold_only and result.script_purity < 0.95):
                 low_quality += 1
                 continue
 
@@ -437,7 +395,7 @@ def curate_tier3_stream(
                 register="web_prose",
                 domain=str(item.get("domain", "general")),
                 era="modern",
-                source=str(item.get("source", source_name)),
+                source=str(item.get("source", shard_prefix)),
                 license_name=str(item.get("license", default_license)),
                 is_permissive=bool(item.get("is_permissive", default_permissive)),
                 quality_score=q_score,
@@ -453,7 +411,7 @@ def curate_tier3_stream(
             else:
                 buffer.append(record)
                 if len(buffer) >= shard_size:
-                    _flush_shard_if_ready()
+                    flush_shard_if_ready()
 
         pending_candidates.clear()
 
@@ -493,14 +451,14 @@ def curate_tier3_stream(
 
         batch_limit = gpu_batch_size if gpu_scorer is not None else 1
         if len(pending_candidates) >= batch_limit:
-            _finalize_candidates()
+            finalize_candidates()
 
-    _finalize_candidates()
+    finalize_candidates()
     if not dry_run and buffer:
-        _flush_shard_if_ready(force=True)
+        flush_shard_if_ready(force=True)
 
     summary = Tier3AuditSummary(
-        source=source_name,
+        source=shard_prefix,
         scorer=scorer_mode,
         seeded_dedup_hashes=len(initial_seen_hashes) if initial_seen_hashes else 0,
         skipped_docs=skipped,
@@ -522,20 +480,20 @@ def curate_tier3_stream(
     return dry_run_records, summary
 
 
-def _run_cli() -> None:
+def main() -> None:
     parser = argparse.ArgumentParser(
         description="Curate Ganjina Tier 3 (Refined Open Web) with heuristic or GPU scoring."
     )
     parser.add_argument(
         "--source",
-        choices=("fineweb2_urd", "madlad400_ur", "hplt2_urd", "culturax_ur"),
-        default="fineweb2_urd",
+        choices=("fineweb2", "madlad400", "hplt2", "culturax"),
+        default="fineweb2",
         help="Upstream Tier 3 Urdu web corpus.",
     )
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("ganjina_out/tier3"),
+        default=Path("output/tier3"),
         help="Output directory for Parquet shards and audit JSON.",
     )
     parser.add_argument("--shard-size", type=int, default=25000)
@@ -545,30 +503,16 @@ def _run_cli() -> None:
         default=100000,
         help="Maximum documents to pass (0 or negative for unlimited).",
     )
-    parser.add_argument(
-        "--skip-docs",
-        type=int,
-        default=0,
-        help="Skip first N raw upstream documents to resume without overlap.",
-    )
-    parser.add_argument(
-        "--start-shard",
-        type=int,
-        default=0,
-        help="Starting shard index (e.g. 4 writes fineweb2_urd-00004.parquet).",
-    )
+    parser.add_argument("--skip-docs", type=int, default=0)
+    parser.add_argument("--start-shard", type=int, default=0)
     parser.add_argument("--min-quality", type=int, default=2)
+    parser.add_argument("--gold-only", action="store_true")
     parser.add_argument(
         "--scorer",
         choices=("heuristic", "gpu"),
         default="heuristic",
-        help="Quality scorer mode ('gpu' uses multilingual-e5-small on CUDA).",
     )
-    parser.add_argument(
-        "--seed-dedup-from-hub",
-        action="store_true",
-        help="Preload existing dedup_hash values from Hugging Face shards for cross-source dedup.",
-    )
+    parser.add_argument("--seed-dedup-from-hub", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--push-to-hub", action="store_true")
     parser.add_argument("--cleanup-shards", action="store_true")
@@ -580,9 +524,9 @@ def _run_cli() -> None:
         initial_hashes = load_hub_dedup_hashes(args.repo_id)
 
     max_docs = None if args.max_docs <= 0 else args.max_docs
-    print(f"Streaming {args.source} (skip={args.skip_docs}, start_shard={args.start_shard}, scorer={args.scorer})...")
+    print(f"Streaming {args.source} (skip={args.skip_docs}, start_shard={args.start_shard}, scorer={args.scorer}, gold={args.gold_only})...")
     _, summary = curate_tier3_stream(
-        raw_items=_iter_upstream_stream(args.source),
+        raw_items=iter_upstream_stream(args.source),
         output_dir=args.output_dir,
         source_name=args.source,
         min_quality=args.min_quality,
@@ -596,16 +540,17 @@ def _run_cli() -> None:
         repo_id=args.repo_id,
         cleanup_shards=args.cleanup_shards,
         initial_seen_hashes=initial_hashes,
+        gold_only=args.gold_only,
     )
 
     summary_json = json.dumps(asdict(summary), ensure_ascii=False, indent=2)
     print(summary_json)
     if not args.dry_run:
         args.output_dir.mkdir(parents=True, exist_ok=True)
-        (args.output_dir / f"{args.source}_audit.json").write_text(
+        (args.output_dir / f"{args.source}-audit.json").write_text(
             summary_json, encoding="utf-8"
         )
 
 
 if __name__ == "__main__":
-    _run_cli()
+    main()

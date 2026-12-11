@@ -1,10 +1,3 @@
-"""Ganjina Tier 1 (Heritage) and Tier 2 (Knowledge) Curation Pipeline.
-
-Designed for lightweight local testing (Python standard library only) and
-full-scale streaming, Parquet sharding, and Hugging Face Hub uploads in
-Google Colab Pro.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -15,44 +8,43 @@ import os
 from pathlib import Path
 import re
 import sys
+import tempfile
 from typing import Any, Iterable, Iterator
 
 PIPELINES_DIR = Path(__file__).resolve().parent
 if str(PIPELINES_DIR) not in sys.path:
     sys.path.insert(0, str(PIPELINES_DIR))
 
-from ganjina_normalizer import (  # noqa: E402
+from normalizer import (
     STANDARD_VERSION,
     analyze_document,
     build_ganjina_record,
+    chunk_classical_text,
 )
 
 DEFAULT_REPO_ID = "Asadbuilds/GanjinaUrdu"
 
-# Wikimedia section headers that mark trailing reference/link blocks
-_RE_WIKI_TRAILING_SECTION = re.compile(
+WIKI_TRAILING_SECTION_RE = re.compile(
     r"^\s*=*\s*(?:حوالہ\s*جات|مزید\s*دیکھیے|بیرونی\s*روابط|کتابیات|حواشی|"
     r"External\s+links|References|See\s+also)\s*=*\s*:?\s*$",
     re.IGNORECASE,
 )
-_RE_WIKI_NAMESPACE_LINE = re.compile(
+WIKI_NAMESPACE_LINE_RE = re.compile(
     r"^\s*(?:زمرہ|تصویر|فائل|سانچہ|Category|File|Image)\s*:",
     re.IGNORECASE,
 )
-_RE_WIKI_INLINE_CITATIONS = re.compile(
+WIKI_INLINE_CITATIONS_RE = re.compile(
     r"\[\s*(?:\d+|حوالہ\s*درکار|citation\s+needed)\s*\]",
     re.IGNORECASE,
 )
-_RE_WIKI_BOT_STUB = re.compile(
+WIKI_BOT_STUB_RE = re.compile(
     r"(?:ایک\s+گاؤں\s+ہے\s+جو|ایک\s+آباد\s+مقام\s+ہے\s+جو|ایک\s+رہائشی\s+علاقہ\s+ہے\s+جو)"
 )
-_RE_MULTI_NEWLINE = re.compile(r"\n{3,}")
+MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
 
 
 @dataclass
 class AuditSummary:
-    """Aggregate audit metrics for a curation run."""
-
     source: str
     tier: str
     total_seen: int = 0
@@ -67,37 +59,34 @@ class AuditSummary:
 
 
 def clean_wiki_text(text: str) -> str:
-    """Remove trailing Wikimedia sections, namespace lines, and inline citations."""
     if not text:
         return ""
 
     kept_lines: list[str] = []
     for line in text.splitlines():
-        if _RE_WIKI_TRAILING_SECTION.match(line):
+        if WIKI_TRAILING_SECTION_RE.match(line):
             break
-        if _RE_WIKI_NAMESPACE_LINE.match(line):
+        if WIKI_NAMESPACE_LINE_RE.match(line):
             continue
-        cleaned_line = _RE_WIKI_INLINE_CITATIONS.sub("", line)
+        cleaned_line = WIKI_INLINE_CITATIONS_RE.sub("", line)
         cleaned_line = re.sub(r" {2,}", " ", cleaned_line).rstrip()
         kept_lines.append(cleaned_line)
 
     cleaned = "\n".join(kept_lines)
-    return _RE_MULTI_NEWLINE.sub("\n\n", cleaned).strip()
+    return MULTI_NEWLINE_RE.sub("\n\n", cleaned).strip()
 
 
 def is_wiki_stub(text: str, min_chars: int = 250) -> bool:
-    """Return True if a Wikimedia article appears to be a short or bot-generated stub."""
     stripped = text.strip()
     if len(stripped) < min_chars:
         return True
-    if len(stripped) < 400 and _RE_WIKI_BOT_STUB.search(stripped):
+    if len(stripped) < 400 and WIKI_BOT_STUB_RE.search(stripped):
         return True
     return False
 
 
 def resolve_wikimedia_config(dataset_id: str, fallback: str) -> str:
-    """Pick the latest '*.ur' snapshot config on Hugging Face, with fallback."""
-    from datasets import get_dataset_config_names  # Lazy cloud import
+    from datasets import get_dataset_config_names
 
     try:
         configs = get_dataset_config_names(dataset_id)
@@ -109,8 +98,7 @@ def resolve_wikimedia_config(dataset_id: str, fallback: str) -> str:
     return fallback
 
 
-def _extract_text_and_title(item: dict[str, Any]) -> tuple[str, str]:
-    """Extract text and title across heterogeneous dataset column conventions."""
+def extract_text_and_title(item: dict[str, Any]) -> tuple[str, str]:
     raw_text = ""
     for key in ("text", "content", "poem", "ghazal", "poetry", "Content", "Poem", "Text"):
         val = item.get(key)
@@ -128,6 +116,56 @@ def _extract_text_and_title(item: dict[str, Any]) -> tuple[str, str]:
     return raw_text, title
 
 
+def load_text_directory(
+    input_dir: Path,
+    target_chars: int = 1800,
+    min_chunk_chars: int = 200,
+) -> list[dict[str, Any]]:
+    records: list[dict[str, Any]] = []
+    for txt_path in sorted(input_dir.glob("*.txt")):
+        raw = txt_path.read_text(encoding="utf-8")
+        title = txt_path.stem.replace("-", " ").strip()
+        chunks = chunk_classical_text(
+            raw,
+            title=title,
+            target_chars=target_chars,
+            min_chunk_chars=min_chunk_chars,
+        )
+        for chunk in chunks:
+            records.append({"text": chunk, "source": txt_path.stem})
+    return records
+
+
+def load_hub_dedup_hashes(repo_id: str) -> set[str]:
+    from huggingface_hub import HfApi, hf_hub_download
+    import pyarrow.parquet as pq
+
+    token = os.environ.get("HF_TOKEN")
+    api = HfApi(token=token)
+    files = api.list_repo_files(repo_id=repo_id, repo_type="dataset")
+    parquet_files = sorted(f for f in files if f.startswith("data/") and f.endswith(".parquet"))
+
+    seen: set[str] = set()
+    with tempfile.TemporaryDirectory() as tmpdir:
+        for rel_path in parquet_files:
+            local_path = hf_hub_download(
+                repo_id=repo_id,
+                filename=rel_path,
+                repo_type="dataset",
+                token=token,
+                local_dir=tmpdir,
+            )
+            table = pq.read_table(local_path, columns=["dedup_hash"])
+            for value in table["dedup_hash"].to_pylist():
+                if isinstance(value, str) and value:
+                    seen.add(value)
+
+    print(
+        f"Loaded {len(seen):,} existing dedup hashes from {len(parquet_files)} shards in {repo_id}."
+    )
+    return seen
+
+
 def curate_records(
     raw_items: Iterable[dict[str, Any]],
     source_name: str,
@@ -140,11 +178,11 @@ def curate_records(
     is_wiki: bool = False,
     min_chars: int | None = None,
     max_docs: int | None = None,
+    initial_seen_hashes: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], AuditSummary]:
-    """Normalize, filter, deduplicate, and format raw documents into v1.0 schema records."""
     effective_min_chars = min_chars if min_chars is not None else (250 if is_wiki else 150)
 
-    seen_hashes: set[str] = set()
+    seen_hashes: set[str] = set(initial_seen_hashes) if initial_seen_hashes else set()
     records: list[dict[str, Any]] = []
     rejection_counter: Counter[str] = Counter()
 
@@ -160,7 +198,7 @@ def curate_records(
             break
         total_seen += 1
 
-        raw_text, title = _extract_text_and_title(item)
+        raw_text, title = extract_text_and_title(item)
         if title and not raw_text.lstrip().startswith(title):
             raw_text = f"{title}\n\n{raw_text}" if raw_text else title
 
@@ -224,8 +262,7 @@ def curate_records(
 
 
 def get_pyarrow_schema() -> Any:
-    """Return the strongly-typed 16-column PyArrow schema for Ganjina v1.0."""
-    import pyarrow as pa  # Lazy cloud import
+    import pyarrow as pa
 
     return pa.schema(
         [
@@ -255,9 +292,8 @@ def write_parquet_shards(
     source_name: str,
     shard_size: int = 25000,
 ) -> list[Path]:
-    """Write curated records to zstd-compressed Parquet shards."""
-    import pyarrow as pa  # Lazy cloud import
-    import pyarrow.parquet as pq  # Lazy cloud import
+    import pyarrow as pa
+    import pyarrow.parquet as pq
 
     output_dir.mkdir(parents=True, exist_ok=True)
     schema = get_pyarrow_schema()
@@ -281,14 +317,12 @@ def upload_shards_to_hub(
     repo_id: str,
     tier_dir: str,
 ) -> None:
-    """Upload Parquet shards to Hugging Face Hub using HF_TOKEN from environment."""
-    from huggingface_hub import HfApi  # Lazy cloud import
+    from huggingface_hub import HfApi
 
     token = os.environ.get("HF_TOKEN")
     if not token:
         raise RuntimeError(
-            "HF_TOKEN environment variable is required when --push-to-hub is set. "
-            "Load it from Colab Secrets (never pass tokens as CLI flags)."
+            "HF_TOKEN environment variable is required when --push-to-hub is set."
         )
 
     api = HfApi(token=token)
@@ -304,11 +338,10 @@ def upload_shards_to_hub(
         print(f"Uploaded -> {repo_id}:{path_in_repo}")
 
 
-def _iter_wikimedia_stream(
+def iter_hf_stream(
     dataset_id: str, config_name: str | None = None
 ) -> Iterator[dict[str, Any]]:
-    """Stream rows from a Hugging Face dataset (with optional config name)."""
-    from datasets import load_dataset  # Lazy cloud import
+    from datasets import load_dataset
 
     if config_name:
         ds = load_dataset(dataset_id, config_name, split="train", streaming=True)
@@ -318,96 +351,116 @@ def _iter_wikimedia_stream(
         yield dict(row)
 
 
-def _run_cli() -> None:
+def main() -> None:
     parser = argparse.ArgumentParser(
         description="Curate Ganjina Tier 1 (Heritage) and Tier 2 (Knowledge) datasets."
     )
     parser.add_argument(
         "--source",
-        choices=("urwiki", "urdu_poetry", "local_json"),
+        choices=("urwiki", "wikibooks", "poetry", "json", "textdir"),
         required=True,
         help="Upstream source to curate.",
     )
     parser.add_argument(
-        "--input-file",
+        "--input-path",
         type=Path,
-        help="Path to input JSON list (required when --source local_json).",
+        help="Path to input JSON file or text directory.",
+    )
+    parser.add_argument(
+        "--tier",
+        choices=("heritage", "knowledge"),
+        default=None,
+        help="Override target tier.",
+    )
+    parser.add_argument(
+        "--license",
+        default=None,
+        help="Override default upstream license tag.",
     )
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("ganjina_out"),
+        default=Path("output/curation"),
         help="Output directory for Parquet shards and audit JSON.",
     )
-    parser.add_argument(
-        "--shard-size",
-        type=int,
-        default=25000,
-        help="Maximum rows per Parquet shard.",
-    )
-    parser.add_argument(
-        "--max-docs",
-        type=int,
-        default=None,
-        help="Optional cap on input documents (useful for dry-runs).",
-    )
-    parser.add_argument(
-        "--dry-run",
-        action="store_true",
-        help="Run normalization and audit summary without writing Parquet or uploading.",
-    )
-    parser.add_argument(
-        "--push-to-hub",
-        action="store_true",
-        help="Push generated Parquet shards to Hugging Face Hub using HF_TOKEN env var.",
-    )
-    parser.add_argument(
-        "--repo-id",
-        default=DEFAULT_REPO_ID,
-        help="Target Hugging Face dataset repository ID.",
-    )
+    parser.add_argument("--shard-size", type=int, default=25000)
+    parser.add_argument("--max-docs", type=int, default=None)
+    parser.add_argument("--seed-dedup-from-hub", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--push-to-hub", action="store_true")
+    parser.add_argument("--repo-id", default=DEFAULT_REPO_ID)
     args = parser.parse_args()
 
     min_chars: int | None = None
-    if args.source == "local_json":
-        if not args.input_file:
-            parser.error("--input-file is required when --source local_json")
-        raw_items = json.loads(args.input_file.read_text(encoding="utf-8"))
-        source_name = args.input_file.stem
-        default_tier = "heritage"
-        default_register = "idiom"
-        default_domain = "culture"
-        default_era = "classical"
-        default_license = "CC0-1.0"
-        default_is_permissive = True
+    if args.source == "json":
+        if not args.input_path:
+            parser.error("--input-path is required when --source json")
+        raw_items = json.loads(args.input_path.read_text(encoding="utf-8"))
+        source_name = args.input_path.stem
+        default_tier = args.tier or "heritage"
+        default_register = "literary" if default_tier == "heritage" else "educational"
+        default_domain = "culture" if default_tier == "heritage" else "general"
+        default_era = "classical" if default_tier == "heritage" else "modern"
+        default_license = args.license or "CC0-1.0"
+        default_is_permissive = default_license in ("CC0-1.0", "PD", "CC-BY-4.0", "ODC-By-1.0")
         is_wiki = False
-        tier_dir = "tier1_heritage"
-    elif args.source == "urdu_poetry":
+        tier_dir = "tier1_heritage" if default_tier == "heritage" else "tier2_knowledge"
+    elif args.source == "textdir":
+        if not args.input_path or not args.input_path.is_dir():
+            parser.error("--input-path must be an existing directory when --source textdir")
+        raw_items = load_text_directory(args.input_path)
+        source_name = args.input_path.name
+        default_tier = args.tier or "heritage"
+        default_register = "literary" if default_tier == "heritage" else "educational"
+        default_domain = "literature" if default_tier == "heritage" else "general"
+        default_era = "classical" if default_tier == "heritage" else "modern"
+        default_license = args.license or "CC0-1.0"
+        default_is_permissive = default_license in ("CC0-1.0", "PD", "CC-BY-4.0", "ODC-By-1.0")
+        is_wiki = False
+        tier_dir = "tier1_heritage" if default_tier == "heritage" else "tier2_knowledge"
+    elif args.source == "poetry":
         print("Streaming ReySajju742/Urdu-Poetry-Dataset...")
-        raw_items = _iter_wikimedia_stream("ReySajju742/Urdu-Poetry-Dataset")
+        raw_items = iter_hf_stream("ReySajju742/Urdu-Poetry-Dataset")
         source_name = "urdu_poetry"
-        default_tier = "heritage"
+        default_tier = args.tier or "heritage"
         default_register = "poetry"
         default_domain = "literature"
         default_era = "classical"
-        default_license = "unknown-open-hf"
+        default_license = args.license or "unknown-open-hf"
         default_is_permissive = False
         is_wiki = False
         min_chars = 80
         tier_dir = "tier1_heritage"
-    else:  # urwiki
-        config = resolve_wikimedia_config("wikimedia/wikipedia", "20231101.ur")
-        print(f"Streaming wikimedia/wikipedia ({config})...")
-        raw_items = _iter_wikimedia_stream("wikimedia/wikipedia", config)
-        source_name = "urwiki"
-        default_tier = "knowledge"
-        default_register = "encyclopedic"
-        default_domain = "general"
+    elif args.source == "wikibooks":
+        config = resolve_wikimedia_config("wikimedia/wikibooks", "20231101.ur")
+        print(f"Streaming wikimedia/wikibooks ({config})...")
+        raw_items = iter_hf_stream("wikimedia/wikibooks", config)
+        source_name = "urwikibooks"
+        default_tier = args.tier or "knowledge"
+        default_register = "educational"
+        default_domain = "education"
         default_era = "modern"
-        default_license = "CC-BY-SA-4.0"
+        default_license = args.license or "CC-BY-SA-4.0"
         default_is_permissive = False
         is_wiki = True
         tier_dir = "tier2_knowledge"
+    else:
+        config = resolve_wikimedia_config("wikimedia/wikipedia", "20231101.ur")
+        print(f"Streaming wikimedia/wikipedia ({config})...")
+        raw_items = iter_hf_stream("wikimedia/wikipedia", config)
+        source_name = "urwiki"
+        default_tier = args.tier or "knowledge"
+        default_register = "encyclopedic"
+        default_domain = "general"
+        default_era = "modern"
+        default_license = args.license or "CC-BY-SA-4.0"
+        default_is_permissive = False
+        is_wiki = True
+        tier_dir = "tier2_knowledge"
+
+    initial_hashes: set[str] | None = None
+    if args.seed_dedup_from_hub:
+        initial_hashes = load_hub_dedup_hashes(args.repo_id)
 
     records, summary = curate_records(
         raw_items=raw_items,
@@ -421,6 +474,7 @@ def _run_cli() -> None:
         is_wiki=is_wiki,
         min_chars=min_chars,
         max_docs=args.max_docs,
+        initial_seen_hashes=initial_hashes,
     )
 
     print(json.dumps(asdict(summary), ensure_ascii=False, indent=2))
@@ -429,7 +483,7 @@ def _run_cli() -> None:
         return
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    audit_path = args.output_dir / f"{source_name}_audit.json"
+    audit_path = args.output_dir / f"{source_name}-audit.json"
     audit_path.write_text(
         json.dumps(asdict(summary), ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -452,4 +506,4 @@ def _run_cli() -> None:
 
 
 if __name__ == "__main__":
-    _run_cli()
+    main()

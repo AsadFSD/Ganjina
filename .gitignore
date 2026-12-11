@@ -1,4 +1,3 @@
-# Internal Planning, Records & Notes (local-only, never push)
 Context/context.txt
 Context/Planning/
 Context/Records/
@@ -9,7 +8,6 @@ Context/Pipelines/*.ipynb
 Context/Pipelines/.gitkeep
 Context/Samples/.gitkeep
 
-# Secrets & Credentials (never commit)
 .env
 .env.*
 *.env
@@ -27,7 +25,6 @@ Context/Samples/.gitkeep
 .netrc
 hf_token*
 
-# Large Data & Model Artifacts (never commit to Git)
 *.parquet
 *.arrow
 *.jsonl
@@ -46,13 +43,13 @@ hf_token*
 data/
 raw/
 artifacts/
+output/
+ganjina_out/
 tmp/
 
-# Keep small runnable/auditable JSON samples allowed under Context/Samples/
 !Context/Samples/
 !Context/Samples/*.json
 
-# Python / Notebook / Editor / OS Clutter
 __pycache__/
 *.py[cod]
 .venv/

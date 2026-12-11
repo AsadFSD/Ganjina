@@ -1,8 +1,3 @@
-"""Ganjina Urdu Text Normalization, Purity Filtering, PII Redaction, and Schema Builder.
-
-Implements Ganjina Urdu Standard v1.0.0 using Python standard library only.
-"""
-
 from __future__ import annotations
 
 import argparse
@@ -15,21 +10,18 @@ import re
 import unicodedata
 from typing import Any
 
-STANDARD_VERSION = "1.0.0"
+STANDARD_VERSION = "2.0.0"
 
-# Canonical Urdu character translation map (Arabic/Persian codepoints -> Urdu Nastaliq)
-# Strictly preserves Bari Yeh (U+06D2) and Do-Chashmee Heh (U+06BE).
 URDU_CHAR_MAP = str.maketrans(
     {
-        "\u0643": "\u06a9",  # Arabic Kaf -> Urdu Keheh
-        "\u06aa": "\u06a9",  # Swash Kaf -> Urdu Keheh
-        "\u064a": "\u06cc",  # Arabic Yeh -> Urdu Yeh
-        "\u0649": "\u06cc",  # Alef Maksura -> Urdu Yeh
-        "\u0647": "\u06c1",  # Arabic Heh -> Urdu Gol Heh
-        "\u06d5": "\u06c1",  # Kurdish/Ae Heh -> Urdu Gol Heh
-        "\u06c0": "\u06c2",  # Heh w/ Yeh above -> Urdu Heh Goal w/ Hamza
-        "\u0629": "\u06c3",  # Teh Marbuta -> Urdu Teh Marbuta Goal
-        # Arabic-Indic digits -> Extended Urdu/Eastern Arabic-Indic digits
+        "\u0643": "\u06a9",
+        "\u06aa": "\u06a9",
+        "\u064a": "\u06cc",
+        "\u0649": "\u06cc",
+        "\u0647": "\u06c1",
+        "\u06d5": "\u06c1",
+        "\u06c0": "\u06c2",
+        "\u0629": "\u06c3",
         "\u0660": "\u06f0",
         "\u0661": "\u06f1",
         "\u0662": "\u06f2",
@@ -43,20 +35,16 @@ URDU_CHAR_MAP = str.maketrans(
     }
 )
 
-# Perso-Arabic letters (excluding punctuation like U+06D4, U+060C, U+061F, U+061B)
 PERSO_ARABIC_LETTER_CLASS = r"\u0621-\u063a\u0641-\u064a\u066e-\u066f\u0671-\u06d3\u06d5"
 DIACRITIC_CLASS = r"\u064b-\u065f\u0670"
 
-# Urdu script letters for script purity computation
 URDU_LETTERS = frozenset(
     "ءآأؤإئابتپٹثجچحخدڈذرڑزژسشصضطظعغفقکگلمنںوہۂھۃیےۓ"
     "كيىهۀة"
 )
 
-# Regional letters (Pashto / Sindhi) that should be rare in pure Urdu documents
 REGIONAL_NON_URDU_LETTERS = frozenset("ټډړږښڼېۍځڅٻڀڄڇڌڍڏڎڳڱڻڙ")
 
-# High-frequency Urdu function words (after canonicalization)
 URDU_MARKERS = frozenset(
     {
         "کا",
@@ -92,10 +80,8 @@ URDU_MARKERS = frozenset(
     }
 )
 
-# Unambiguously Arabic or Persian function words (after canonicalization)
 ARABIC_PERSIAN_MARKERS = frozenset(
     {
-        # Arabic
         "فی",
         "علی",
         "الی",
@@ -110,7 +96,6 @@ ARABIC_PERSIAN_MARKERS = frozenset(
         "نحن",
         "سوف",
         "لقد",
-        # Persian
         "است",
         "این",
         "آن",
@@ -130,44 +115,42 @@ ARABIC_PERSIAN_MARKERS = frozenset(
     }
 )
 
-# Compiled regex patterns
-_RE_STRIP_INVISIBLES = re.compile(
+STRIP_INVISIBLES_RE = re.compile(
     r"[\ufeff\u00ad\u200d\u200e\u200f\u202a-\u202e\u2066-\u2069"
     r"\x00-\x08\x0b\x0c\x0e-\x1f\x7f]"
 )
-_RE_UNICODE_SPACES = re.compile(r"[\u00a0\u2000-\u200a\u202f\u3000\t]")
-_RE_COLLAPSE_ZWNJ = re.compile(r"\u200c{2,}")
-_RE_STRAY_ZWNJ = re.compile(
+UNICODE_SPACES_RE = re.compile(r"[\u00a0\u2000-\u200a\u202f\u3000\t]")
+COLLAPSE_ZWNJ_RE = re.compile(r"\u200c{2,}")
+STRAY_ZWNJ_RE = re.compile(
     rf"(?<![{PERSO_ARABIC_LETTER_CLASS}{DIACRITIC_CLASS}])\u200c"
     rf"|\u200c(?![{PERSO_ARABIC_LETTER_CLASS}])"
 )
-_RE_STACKED_DIACRITICS = re.compile(rf"([{DIACRITIC_CLASS}]{{2}})[{DIACRITIC_CLASS}]+")
-_RE_DIACRITICS = re.compile(rf"[{DIACRITIC_CLASS}]")
-_RE_URDU_QMARK = re.compile(rf"(?<=[{PERSO_ARABIC_LETTER_CLASS}])\?")
-_RE_URDU_COMMA_BETWEEN = re.compile(
+STACKED_DIACRITICS_RE = re.compile(rf"([{DIACRITIC_CLASS}]{{2}})[{DIACRITIC_CLASS}]+")
+DIACRITICS_RE = re.compile(rf"[{DIACRITIC_CLASS}]")
+URDU_QMARK_RE = re.compile(rf"(?<=[{PERSO_ARABIC_LETTER_CLASS}])\?")
+URDU_COMMA_BETWEEN_RE = re.compile(
     rf"(?<=[{PERSO_ARABIC_LETTER_CLASS}])\s*,\s*(?=[{PERSO_ARABIC_LETTER_CLASS}])"
 )
-_RE_URDU_COMMA_TRAIL = re.compile(rf"(?<=[{PERSO_ARABIC_LETTER_CLASS}]),(?=\s|$)")
-_RE_SPACE_BEFORE_PUNCT = re.compile(r" +([۔،؟؛!])")
-_RE_MULTI_NEWLINE = re.compile(r"\n{3,}")
-_RE_MULTI_SPACE = re.compile(r" {2,}")
+URDU_COMMA_TRAIL_RE = re.compile(rf"(?<=[{PERSO_ARABIC_LETTER_CLASS}]),(?=\s|$)")
+SPACE_BEFORE_PUNCT_RE = re.compile(r" +([۔،؟؛!])")
+MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
+MULTI_SPACE_RE = re.compile(r" {2,}")
+SENTENCE_SPLIT_RE = re.compile(r"(?<=[۔؟!])\s+")
 
-# PII patterns
-_RE_EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
-_RE_CNIC = re.compile(r"(?<!\d)(?:\d{5}-\d{7}-\d|[۰-۹]{5}-[۰-۹]{7}-[۰-۹])(?!\d)")
-_RE_PK_PHONE = re.compile(
+EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+CNIC_RE = re.compile(r"(?<!\d)(?:\d{5}-\d{7}-\d|[۰-۹]{5}-[۰-۹]{7}-[۰-۹])(?!\d)")
+PK_PHONE_RE = re.compile(
     r"(?<!\d)(?:\+92|0092|0)[\s-]?3\d{2}[\s-]?\d{7}(?!\d)"
 )
-_RE_INTL_PHONE = re.compile(
+INTL_PHONE_RE = re.compile(
     r"(?<!\w)\+\d{1,3}(?:[\s-]\d{2,4}){2,4}(?!\d)"
 )
-_RE_IPV4 = re.compile(
+IPV4_RE = re.compile(
     r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}"
     r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])"
 )
 
-# Short standalone web boilerplate lines
-_BOILERPLATE_PATTERNS = (
+BOILERPLATE_PATTERNS = (
     re.compile(r"^(?:مزید\s+پڑھیں|مزید\s+جانیں|یہ\s+بھی\s+پڑھیں|متعلقہ\s+خبریں)[:!۔\s]*$"),
     re.compile(r"^(?:شیئر\s+کریں|تبصرہ\s+کریں|سبسکرائب\s+کریں)[:!۔\s]*$"),
     re.compile(r"^(?:کاپی\s+رائٹ|تمام\s+حقوق\s+محفوظ\s+ہیں).*$"),
@@ -176,14 +159,12 @@ _BOILERPLATE_PATTERNS = (
     re.compile(r"^(?:all\s+rights\s+reserved|cookie\s+policy|privacy\s+policy).*$", re.I),
 )
 
-_RE_DEDUP_STRIP_PUNCT = re.compile(r"[^\w\s]", re.UNICODE)
-_RE_PII_PLACEHOLDERS = re.compile(r"\[(?:EMAIL|PHONE|CNIC|IP)\]")
+DEDUP_STRIP_PUNCT_RE = re.compile(r"[^\w\s]", re.UNICODE)
+PII_PLACEHOLDERS_RE = re.compile(r"\[(?:EMAIL|PHONE|CNIC|IP)\]")
 
 
 @dataclass
 class AuditResult:
-    """Result of normalizing and auditing a single Urdu document."""
-
     normalized_text: str
     passed: bool
     rejection_reasons: list[str]
@@ -198,16 +179,15 @@ class AuditResult:
     dedup_hash: str
 
 
-def _decompose_presentation_forms(text: str) -> str:
-    """Selectively decompose Arabic Presentation Forms without altering normal Urdu letters."""
+def decompose_presentation_forms(text: str) -> str:
     out: list[str] = []
     for ch in text:
         cp = ord(ch)
-        if cp == 0xFDF2:  # Allah ligature
+        if cp == 0xFDF2:
             out.append("اللہ")
         elif (0xFB50 <= cp <= 0xFDFF or 0xFE70 <= cp <= 0xFEFC) and cp not in (
-            0xFDFA,  # Honorific ligature (sallallahu alayhi wa sallam)
-            0xFDFB,  # Honorific ligature (jalla jalaluhu)
+            0xFDFA,
+            0xFDFB,
         ):
             out.append(unicodedata.normalize("NFKC", ch))
         else:
@@ -216,78 +196,67 @@ def _decompose_presentation_forms(text: str) -> str:
 
 
 def strip_diacritics(text: str) -> str:
-    """Remove Urdu/Arabic combining diacritics (aerab) from text."""
-    return _RE_DIACRITICS.sub("", text)
+    return DIACRITICS_RE.sub("", text)
 
 
 def normalize_urdu_text(text: str, preserve_diacritics: bool = True) -> str:
-    """Apply Ganjina Urdu Standard v1.0 canonicalization and hygiene rules."""
     if not text:
         return ""
 
-    text = _decompose_presentation_forms(text)
+    text = decompose_presentation_forms(text)
     text = unicodedata.normalize("NFC", text)
     text = text.replace("\r\n", "\n").replace("\r", "\n")
 
-    # Remove invisible noise and normalize whitespace
-    text = _RE_STRIP_INVISIBLES.sub("", text)
-    text = _RE_UNICODE_SPACES.sub(" ", text)
+    text = STRIP_INVISIBLES_RE.sub("", text)
+    text = UNICODE_SPACES_RE.sub(" ", text)
 
-    # Canonicalize Arabic/Persian codepoints and digits to Urdu
     text = text.translate(URDU_CHAR_MAP)
 
-    # Combine decomposed hamza forms after base canonicalization
-    text = text.replace("\u06c1\u0654", "\u06c2")  # Heh with hamza above
-    text = text.replace("\u06d2\u0654", "\u06d3")  # Bari Yeh with hamza above
+    text = text.replace("\u06c1\u0654", "\u06c2")
+    text = text.replace("\u06d2\u0654", "\u06d3")
 
-    # Clean ZWNJ: collapse runs, keep only between Perso-Arabic letters
-    text = _RE_COLLAPSE_ZWNJ.sub("\u200c", text)
-    text = _RE_STRAY_ZWNJ.sub("", text)
+    text = COLLAPSE_ZWNJ_RE.sub("\u200c", text)
+    text = STRAY_ZWNJ_RE.sub("", text)
 
-    # Diacritics handling
     if preserve_diacritics:
-        text = _RE_STACKED_DIACRITICS.sub(r"\1", text)
+        text = STACKED_DIACRITICS_RE.sub(r"\1", text)
     else:
         text = strip_diacritics(text)
 
-    # Punctuation normalization for Urdu prose
-    text = _RE_URDU_QMARK.sub("؟", text)
-    text = _RE_URDU_COMMA_BETWEEN.sub("، ", text)
-    text = _RE_URDU_COMMA_TRAIL.sub("،", text)
-    text = _RE_SPACE_BEFORE_PUNCT.sub(r"\1", text)
+    text = URDU_QMARK_RE.sub("؟", text)
+    text = URDU_COMMA_BETWEEN_RE.sub("، ", text)
+    text = URDU_COMMA_TRAIL_RE.sub("،", text)
+    text = SPACE_BEFORE_PUNCT_RE.sub(r"\1", text)
 
-    # Collapse spaces per line and cap consecutive blank lines
-    lines = [_RE_MULTI_SPACE.sub(" ", line).strip() for line in text.split("\n")]
+    lines = [MULTI_SPACE_RE.sub(" ", line).strip() for line in text.split("\n")]
     cleaned = "\n".join(lines)
-    cleaned = _RE_MULTI_NEWLINE.sub("\n\n", cleaned).strip()
+    cleaned = MULTI_NEWLINE_RE.sub("\n\n", cleaned).strip()
     return cleaned
 
 
 def strip_boilerplate_lines(text: str) -> str:
-    """Remove short standalone web boilerplate lines."""
     if not text:
         return ""
     kept: list[str] = []
     for line in text.split("\n"):
         stripped = line.strip()
         if stripped and len(stripped) < 80 and any(
-            pat.match(stripped) for pat in _BOILERPLATE_PATTERNS
+            pat.match(stripped) for pat in BOILERPLATE_PATTERNS
         ):
             continue
         kept.append(line)
     cleaned = "\n".join(kept)
-    return _RE_MULTI_NEWLINE.sub("\n\n", cleaned).strip()
+    return MULTI_NEWLINE_RE.sub("\n\n", cleaned).strip()
 
 
 def redact_pii(text: str) -> tuple[str, int]:
-    """Redact emails, CNICs, phone numbers, and IPv4 addresses. Returns (text, count)."""
     total = 0
     for pattern, repl in (
-        (_RE_EMAIL, "[EMAIL]"),
-        (_RE_CNIC, "[CNIC]"),
-        (_RE_PK_PHONE, "[PHONE]"),
-        (_RE_INTL_PHONE, "[PHONE]"),
-        (_RE_IPV4, "[IP]"),
+        (EMAIL_RE, "[EMAIL]"),
+        (CNIC_RE, "[CNIC]"),
+        (PK_PHONE_RE, "[PHONE]"),
+        (INTL_PHONE_RE, "[PHONE]"),
+        (IPV4_RE, "[IP]"),
     ):
         text, n = pattern.subn(repl, text)
         total += n
@@ -295,16 +264,81 @@ def redact_pii(text: str) -> tuple[str, int]:
 
 
 def compute_dedup_hash(text: str) -> str:
-    """Compute SHA-256 hash on diacritic-stripped, punctuation-stripped canonical key."""
     key = strip_diacritics(text)
-    key = _RE_DEDUP_STRIP_PUNCT.sub(" ", key)
+    key = DEDUP_STRIP_PUNCT_RE.sub(" ", key)
     key = re.sub(r"\s+", " ", key).strip()
     return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
-def _compute_metrics(text: str) -> dict[str, Any]:
-    """Compute script purity, regional ratio, language marker counts, and line repetition."""
-    text_for_purity = _RE_PII_PLACEHOLDERS.sub("", text)
+def is_ocr_garbled(text: str) -> bool:
+    if not text:
+        return False
+    if "\ufffd" in text:
+        return True
+    words = text.split()
+    if len(words) < 20:
+        return False
+    single_letter_tokens = 0
+    for word in words:
+        bare = strip_diacritics(word)
+        if len(bare) == 1 and "\u0600" <= bare <= "\u06ff":
+            single_letter_tokens += 1
+    return (single_letter_tokens / len(words)) > 0.35
+
+
+def chunk_classical_text(
+    text: str,
+    title: str = "",
+    target_chars: int = 1800,
+    min_chunk_chars: int = 200,
+) -> list[str]:
+    if not text:
+        return []
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not normalized:
+        return []
+
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", normalized) if p.strip()]
+    segments: list[str] = []
+    for para in paragraphs:
+        if len(para) <= target_chars:
+            segments.append(para)
+            continue
+        sentences = [s.strip() for s in SENTENCE_SPLIT_RE.split(para) if s.strip()]
+        buf = ""
+        for sent in sentences:
+            if not buf:
+                buf = sent
+            elif len(buf) + 1 + len(sent) <= target_chars:
+                buf = f"{buf} {sent}"
+            else:
+                segments.append(buf)
+                buf = sent
+        if buf:
+            segments.append(buf)
+
+    chunks: list[str] = []
+    current = ""
+    for seg in segments:
+        if not current:
+            current = seg
+        elif len(current) + 2 + len(seg) <= target_chars:
+            current = f"{current}\n\n{seg}"
+        else:
+            chunks.append(current)
+            current = seg
+    if current:
+        chunks.append(current)
+
+    clean_title = title.strip()
+    if chunks and clean_title and not chunks[0].startswith(clean_title):
+        chunks[0] = f"{clean_title}\n\n{chunks[0]}"
+
+    return [c.strip() for c in chunks if len(c.strip()) >= min_chunk_chars]
+
+
+def compute_metrics(text: str) -> dict[str, Any]:
+    text_for_purity = PII_PLACEHOLDERS_RE.sub("", text)
     alpha_chars = [ch for ch in text_for_purity if ch.isalpha()]
     urdu_count = sum(1 for ch in alpha_chars if ch in URDU_LETTERS)
     script_purity = (urdu_count / len(alpha_chars)) if alpha_chars else 0.0
@@ -318,7 +352,7 @@ def _compute_metrics(text: str) -> dict[str, Any]:
     )
 
     tokens = [
-        _RE_DEDUP_STRIP_PUNCT.sub("", strip_diacritics(tok))
+        DEDUP_STRIP_PUNCT_RE.sub("", strip_diacritics(tok))
         for tok in text.split()
     ]
     tokens = [tok for tok in tokens if tok]
@@ -353,9 +387,7 @@ def analyze_document(
     strip_boilerplate: bool = True,
     apply_pii_redaction: bool = True,
 ) -> AuditResult:
-    """Normalize, clean, and audit a document against Ganjina Standard v1.0 thresholds."""
-    preserve_diacritics = True
-    normalized = normalize_urdu_text(raw_text, preserve_diacritics=preserve_diacritics)
+    normalized = normalize_urdu_text(raw_text, preserve_diacritics=True)
 
     if strip_boilerplate:
         normalized = strip_boilerplate_lines(normalized)
@@ -364,7 +396,7 @@ def analyze_document(
     if apply_pii_redaction:
         normalized, pii_count = redact_pii(normalized)
 
-    metrics = _compute_metrics(normalized)
+    metrics = compute_metrics(normalized)
     dedup_hash = compute_dedup_hash(normalized)
 
     reasons: list[str] = []
@@ -384,6 +416,8 @@ def analyze_document(
         reasons.append(
             f"high_line_repetition({metrics['repeated_line_ratio']:.2f}>0.30)"
         )
+    if is_ocr_garbled(normalized):
+        reasons.append("ocr_garble_detected")
     if (
         metrics["word_count"] >= 20 and metrics["urdu_marker_hits"] == 0
     ) or (
@@ -420,7 +454,6 @@ def build_ganjina_record(
     quality_score: int = -1,
     ingested_at: str | None = None,
 ) -> dict[str, Any]:
-    """Build a 16-column dictionary matching the Ganjina v1.0 Parquet schema."""
     if ingested_at is None:
         ingested_at = datetime.now(timezone.utc).strftime("%Y-%m-%d")
 
@@ -445,15 +478,15 @@ def build_ganjina_record(
     }
 
 
-def _run_cli() -> None:
+def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Audit sample Urdu documents using Ganjina Standard v1.0."
+        description="Audit sample Urdu documents using Ganjina Standard v2.0."
     )
     parser.add_argument(
         "--audit-file",
         type=Path,
-        required=True,
-        help="Path to JSON list of sample documents ({id, tier, text, ...}).",
+        default=Path("Context/Samples/audit-samples.json"),
+        help="Path to JSON list of sample documents.",
     )
     args = parser.parse_args()
 
@@ -478,4 +511,4 @@ def _run_cli() -> None:
 
 
 if __name__ == "__main__":
-    _run_cli()
+    main()
