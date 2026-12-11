@@ -57,9 +57,9 @@ Live Tier 3 source breakdown (`63` shards total):
 | Score 2 | 175,095 |
 | Score 3 | 446,385 |
 | Score 4 | 574,761 |
-| Score 5 | 362,973 |
+| Score 5 | 362,979 |
 
-Total scored documents: `1,559,214` (`937,734` documents scored `4` or `5`).
+Total scored documents: `1,559,220` (`937,740` documents scored `4` or `5`).
 
 ### Normalization and Tokenizer Benchmark
 
