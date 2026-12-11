@@ -4,7 +4,7 @@
 
 - **GitHub Repository:** https://github.com/AsadFSD/Ganjina
 - **Hugging Face Dataset:** https://huggingface.co/datasets/Asadbuilds/GanjinaUrdu
-- **Live Corpus Size:** 1,647,879 documents / 887,498,530 words across 69 Parquet shards
+- **Live Corpus Size:** 1,647,879 documents / 887,498,530 words / 4,222,818,820 characters across 69 Parquet shards (94.62% permissive, 0.9921 mean script purity)
 - **Pipeline Version:** `2.0.0`
 
 ---
@@ -20,13 +20,58 @@
 
 ## Three-Tier Architecture (`Asadbuilds/GanjinaUrdu`)
 
-| Tier | Config Name | Live Docs (`v1.1.0`) | Scope and Purpose | Diacritic Policy |
+| Tier | Config Name | Live Docs | Scope and Purpose | Diacritic Policy |
 | :--- | :--- | ---: | :--- | :--- |
-| **Tier 1** | `heritage` | 218 | Public-domain Urdu idioms, proverbs, classical prose, and poetry. | Original *aerab* preserved in `text`; stripped keys used for deduplication. |
-| **Tier 2** | `knowledge` | 88,497 | Cleaned Urdu Wikipedia and Wikibooks educational articles. | Minimal valid *aerab* preserved; stacked noise stripped. |
-| **Tier 3** | `web_refined` | 1,559,164 | Filtered, deduplicated, PII-redacted Urdu web documents scored from `0 to 5`. | Minimal valid *aerab* preserved; stacked noise stripped. |
+| **Tier 1** | `heritage` | 218 | Live: 50 CC0 Urdu idioms and proverbs plus 168 classical poems. Supported in `v2.0.0`: classical prose book chunking (`textdir`). | Original *aerab* preserved in `text`; stripped keys used for deduplication. |
+| **Tier 2** | `knowledge` | 88,497 | Live: cleaned Urdu Wikipedia encyclopedic articles. Supported in `v2.0.0`: Urdu Wikibooks ingestion. | Minimal valid *aerab* preserved; stacked noise stripped. |
+| **Tier 3** | `web_refined` | 1,559,164 | Live: filtered, deduplicated, PII-redacted Urdu web documents from FineWeb-2 (1,000,000), HPLT 2.0 (500,000), and MADLAD-400 (59,164) scored from `0 to 5`. Supported in `v2.0.0`: CulturaX and `gold` split export. | Minimal valid *aerab* preserved; stacked noise stripped. |
 
-Every row includes explicit `source`, `license`, and `is_permissive` metadata (`1,559,214` permissive documents / `94.6%` of the live corpus).
+Every row includes explicit `source`, `license`, and `is_permissive` metadata (`1,559,214` permissive documents / `94.62%` of the live corpus).
+
+---
+
+## Live Dataset Statistics (`Asadbuilds/GanjinaUrdu`)
+
+### Dataset Summary
+
+| Tier | Config | Shards | Documents | Words | Characters | Permissive Docs (`is_permissive=true`) | Mean Script Purity |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| **Tier 1** | `heritage` | 2 | 218 | 45,879 | 201,941 | 50 | 0.9507 |
+| **Tier 2** | `knowledge` | 4 | 88,497 | 33,575,724 | 162,222,842 | 0 | 0.9795 |
+| **Tier 3** | `web_refined` | 63 | 1,559,164 | 853,876,927 | 4,060,394,037 | 1,559,164 | 0.9928 |
+| **Total** | `default` | **69** | **1,647,879** | **887,498,530** | **4,222,818,820** | **1,559,214 (94.62%)** | **0.9921** |
+
+Live Tier 3 source breakdown (`63` shards total):
+
+- `FineWeb-2 (urd_Arab)`: `1,000,000` documents across `40` shards (`ODC-By-1.0`)
+- `HPLT 2.0 (urd_Arab)`: `500,000` documents across `20` shards (`CC0-1.0`)
+- `MADLAD-400 (ur clean)`: `59,164` documents across `3` shards (`ODC-By-1.0`)
+
+### Quality Score Distribution (Scored Tiers)
+
+| Quality Score | Documents |
+| :--- | ---: |
+| Score 2 | 175,095 |
+| Score 3 | 446,385 |
+| Score 4 | 574,761 |
+| Score 5 | 362,973 |
+
+Total scored documents: `1,559,214` (`937,734` documents scored `4` or `5`).
+
+### Normalization and Tokenizer Benchmark
+
+Measured on `2,000` raw Urdu web documents from `HuggingFaceFW/fineweb-2` (`urd_Arab`):
+
+| Metric | Measured Result |
+| :--- | ---: |
+| Documents cleaned | 64.05% |
+| Non-Urdu Arabic/Persian letters fixed | 54,416 |
+| Invisible characters stripped | 0 |
+| PII items masked (`[EMAIL]`, `[PHONE]`, `[CNIC]`, `[IP]`) | 43 |
+| Mean script purity after cleaning | 0.9862 |
+| Tokenizer (`Qwen/Qwen2.5-0.5B`) tokens/word before | 3.0370 |
+| Tokenizer (`Qwen/Qwen2.5-0.5B`) tokens/word after | 3.0788 |
+| Token count change | +0.47% (+16,455 tokens) |
 
 ---
 
@@ -55,6 +100,17 @@ Implemented in [normalizer.py](Context/Pipelines/normalizer.py) using the Python
 ---
 
 ## Quick Start
+
+Load the dataset from Hugging Face:
+
+```python
+from datasets import load_dataset
+
+ds = load_dataset("Asadbuilds/GanjinaUrdu", split="train")
+heritage = load_dataset("Asadbuilds/GanjinaUrdu", "heritage", split="train")
+permissive = ds.filter(lambda x: x["is_permissive"])
+high_quality = ds.filter(lambda x: x["quality_score"] >= 4)
+```
 
 Run the local test suite and sample audits:
 
@@ -114,3 +170,16 @@ if result.passed:
 
 - **Code and Pipelines:** Apache License 2.0 (see [LICENSE](LICENSE)).
 - **Dataset Rows:** Every row in `Asadbuilds/GanjinaUrdu` retains its upstream `license` tag and `is_permissive` boolean flag.
+
+---
+
+## Citation
+
+```bibtex
+@misc{ganjina_urdu_2026,
+  title  = {Ganjina-Urdu: A Cleaned Multi-Tier Urdu Text Dataset},
+  author = {Asad (Asadbuilds)},
+  year   = {2026},
+  url    = {https://huggingface.co/datasets/Asadbuilds/GanjinaUrdu}
+}
+```
