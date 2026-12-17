@@ -4,7 +4,7 @@
 
 - **GitHub Repository:** https://github.com/AsadFSD/Ganjina
 - **Hugging Face Dataset:** https://huggingface.co/datasets/Asadbuilds/GanjinaUrdu
-- **Live Corpus Size:** 1,647,885 documents / 887,499,043 words / 4,222,821,246 characters across 70 canonical Parquet shards (94.62% permissive, 0.9921 mean script purity), plus a 250,000-document gold subset (10 shards, 0.9968 purity)
+- **Live Corpus Size:** 1,672,598 documents / 894,537,305 words / 4,253,321,097 characters across 73 canonical Parquet shards (93.38% permissive, 0.9922 mean script purity), plus a 250,000-document gold subset (10 shards, 0.9968 purity)
 - **Pipeline Version:** `2.5.0`
 
 ---
@@ -22,12 +22,12 @@
 
 | Tier | Config Name | Live Docs | Scope and Purpose | Diacritic Policy |
 | :--- | :--- | ---: | :--- | :--- |
-| **Tier 1** | `heritage` | 224 | Live: 50 CC0 Urdu idioms and proverbs, 6 CC0 classical prose passages, and 168 classical poems. Supported in `v2.0.0`: classical prose book chunking (`textdir`). | Original *aerab* preserved in `text`; stripped keys used for deduplication. |
-| **Tier 2** | `knowledge` | 88,497 | Live: cleaned Urdu Wikipedia encyclopedic articles. Supported in `v2.0.0`: Urdu Wikibooks ingestion. | Minimal valid *aerab* preserved; stacked noise stripped. |
-| **Tier 3** | `web_refined` | 1,559,164 | Live: filtered, deduplicated, PII-redacted Urdu web documents from FineWeb-2 (1,000,000), HPLT 2.0 (500,000), and MADLAD-400 (59,164) scored from `0 to 5`. Supported in `v2.0.0`: CulturaX and `gold` split export. | Minimal valid *aerab* preserved; stacked noise stripped. |
+| **Tier 1** | `heritage` | 24,649 | Live: 21,840 Urdu Wikisource literary texts, 2,585 pre-1950 public-domain Archive.org prose chunks, 168 classical poems, 50 CC0 idioms/proverbs, and 6 CC0 prose essays. | Original *aerab* preserved in `text`; stripped keys used for deduplication. |
+| **Tier 2** | `knowledge` | 88,785 | Live: 88,497 cleaned Urdu Wikipedia articles and 288 Urdu Wikibooks chapters. | Minimal valid *aerab* preserved; stacked noise stripped. |
+| **Tier 3** | `web_refined` | 1,559,164 | Live: filtered, deduplicated, PII-redacted Urdu web documents from FineWeb-2 (1,000,000), HPLT 2.0 (500,000), and MADLAD-400 (59,164) scored from `0 to 5`. | Minimal valid *aerab* preserved; stacked noise stripped. |
 | **Gold Subset** | `gold` | 250,000 | Live high-signal pretraining subset (`quality_score >= 4`, `script_purity >= 0.95`, `0.9968` purity) in `data/gold/`. | Minimal valid *aerab* preserved; stacked noise stripped. |
 
-Every row includes explicit `source`, `license`, and `is_permissive` metadata (`1,559,220` permissive documents / `94.62%` of the canonical 3-tier corpus).
+Every row includes explicit `source`, `license`, and `is_permissive` metadata (`1,561,805` permissive documents / `93.38%` of the canonical 3-tier corpus).
 
 ---
 
@@ -37,12 +37,12 @@ Every row includes explicit `source`, `license`, and `is_permissive` metadata (`
 
 | Tier | Config | Shards | Documents | Words | Characters | Permissive Docs (`is_permissive=true`) | Mean Script Purity |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **Tier 1** | `heritage` | 3 | 224 | 46,392 | 204,367 | 56 | 0.9520 |
-| **Tier 2** | `knowledge` | 4 | 88,497 | 33,575,724 | 162,222,842 | 0 | 0.9795 |
+| **Tier 1** | `heritage` | 5 | 24,649 | 6,684,157 | 28,856,096 | 2,641 | 0.9993 |
+| **Tier 2** | `knowledge` | 5 | 88,785 | 33,976,221 | 164,070,964 | 0 | 0.9796 |
 | **Tier 3** | `web_refined` | 63 | 1,559,164 | 853,876,927 | 4,060,394,037 | 1,559,164 | 0.9928 |
-| **Total** | `default` | **70** | **1,647,885** | **887,499,043** | **4,222,821,246** | **1,559,220 (94.62%)** | **0.9921** |
+| **Total** | `default` | **73** | **1,672,598** | **894,537,305** | **4,253,321,097** | **1,561,805 (93.38%)** | **0.9922** |
 
-Dedicated `gold` config (`data/gold/`): `10` shards | `250,000` documents (`127,834` Score 4 + `122,166` Score 5) | `114,525,355` words | `546,106,088` characters | `100%` permissive | `0.9968` mean script purity (`80` Parquet shards total on Hugging Face).
+Dedicated `gold` config (`data/gold/`): `10` shards | `250,000` documents (`127,834` Score 4 + `122,166` Score 5) | `114,525,355` words | `546,106,088` characters | `100%` permissive | `0.9968` mean script purity (`83` Parquet shards total on Hugging Face, plus native `32k` tokenizer files under `tokenizer/`).
 
 Live Tier 3 source breakdown (`63` shards total):
 
