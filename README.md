@@ -5,7 +5,7 @@
 - **GitHub Repository:** https://github.com/AsadFSD/Ganjina
 - **Hugging Face Dataset:** https://huggingface.co/datasets/Asadbuilds/GanjinaUrdu
 - **Live Corpus Size:** 1,647,885 documents / 887,499,043 words / 4,222,821,246 characters across 70 canonical Parquet shards (94.62% permissive, 0.9921 mean script purity), plus a 250,000-document gold subset (10 shards, 0.9968 purity)
-- **Pipeline Version:** `2.0.0`
+- **Pipeline Version:** `2.5.0`
 
 ---
 
@@ -112,10 +112,10 @@ Implemented in [normalizer.py](Context/Pipelines/normalizer.py) using the Python
 
 ---
 
-## Pipeline Modules (`v2.0.0`)
+## Pipeline Modules (`v2.5.0`)
 
-- [normalizer.py](Context/Pipelines/normalizer.py): Text normalization, purity filtering, OCR garble detection, PII redaction, and classical text chunking.
-- [curation.py](Context/Pipelines/curation.py): Tier 1 and Tier 2 curation from local JSON, plain-text book directories (`textdir`), Urdu Poetry, Wikipedia, and Wikibooks.
+- [normalizer.py](Context/Pipelines/normalizer.py): Text normalization, poetry cleanup (`clean_poetry_text`), purity filtering, OCR garble detection, PII redaction, and classical text chunking.
+- [curation.py](Context/Pipelines/curation.py): Tier 1 and Tier 2 curation from local JSON, plain-text book directories (`textdir`), Wikimedia `.xml.bz2` dumps (`urwikisource`, `urwikibooks`), Urdu poetry/ghazals/shers, pre-1950 public-domain Archive.org books (`archive`), and Wikipedia.
 - [webstream.py](Context/Pipelines/webstream.py): Streaming Tier 3 curation (`FineWeb-2`, `MADLAD-400`, `HPLT 2.0`, `CulturaX`), cross-source Hub deduplication, L4 GPU quality scoring, and `gold` (`quality_score >= 4`) split export.
 - [benchmark.py](Context/Pipelines/benchmark.py): Measures normalization cleanup rates and compares LLM tokenizer fertility before and after normalization.
 - [tokenizer.py](Context/Pipelines/tokenizer.py): Trains a native `32,768`-vocab Byte-Level BPE Nastaliq Urdu tokenizer directly on Ganjina and benchmarks it against multilingual tokenizers.

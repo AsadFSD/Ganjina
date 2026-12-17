@@ -10,7 +10,7 @@ import re
 import unicodedata
 from typing import Any
 
-STANDARD_VERSION = "2.0.0"
+STANDARD_VERSION = "2.5.0"
 
 URDU_CHAR_MAP = str.maketrans(
     {
@@ -335,6 +335,31 @@ def chunk_classical_text(
         chunks[0] = f"{clean_title}\n\n{chunks[0]}"
 
     return [c.strip() for c in chunks if len(c.strip()) >= min_chunk_chars]
+
+
+LATIN_LETTER_RE = re.compile(r"[A-Za-z]")
+SEPARATOR_LINE_RE = re.compile(r"^[\s*\-_=~•·.]+$")
+
+
+def clean_poetry_text(text: str) -> str:
+    if not text:
+        return ""
+    kept: list[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            if kept and kept[-1] != "":
+                kept.append("")
+            continue
+        if SEPARATOR_LINE_RE.match(line):
+            continue
+        latin_count = len(LATIN_LETTER_RE.findall(line))
+        urdu_count = sum(1 for ch in line if ch in URDU_LETTERS)
+        if latin_count >= 4 and urdu_count < 3:
+            continue
+        kept.append(line)
+    cleaned = "\n".join(kept).strip()
+    return re.sub(r"\n{3,}", "\n\n", cleaned)
 
 
 def compute_metrics(text: str) -> dict[str, Any]:

@@ -282,9 +282,14 @@ task_categories:
 tags:
 - urdu
 - nastaliq
+- urdu-literature
+- urdu-poetry
+- ghazal
 - llm-pretraining
 - language-preservation
 - curated-corpus
+- south-asian-nlp
+- low-resource-nlp
 configs:
 - config_name: default
   data_files:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import bz2
+import io
 import json
 import math
 from pathlib import Path
@@ -20,7 +22,9 @@ from curation import (
     clean_wiki_text,
     curate_records,
     is_wiki_stub,
+    iter_wikimedia_xml_bz2,
     load_text_directory,
+    strip_wikitext,
 )
 from evaluate import (
     compute_language_model_metrics,
@@ -32,6 +36,7 @@ from normalizer import (
     analyze_document,
     build_ganjina_record,
     chunk_classical_text,
+    clean_poetry_text,
     compute_dedup_hash,
     is_ocr_garbled,
     normalize_urdu_text,
@@ -193,7 +198,7 @@ class TestGanjinaV2Suite(unittest.TestCase):
         }
         self.assertEqual(set(rec.keys()), expected_keys)
         self.assertEqual(rec["standard_version"], STANDARD_VERSION)
-        self.assertEqual(STANDARD_VERSION, "2.0.0")
+        self.assertEqual(STANDARD_VERSION, "2.5.0")
         self.assertTrue(rec["id"].startswith("ganjina-knowledge-"))
         self.assertTrue(rec["is_permissive"])
 
@@ -632,6 +637,119 @@ class TestGanjinaV2Suite(unittest.TestCase):
         self.assertIn("https://doi.org/10.57967/hf/0000", md)
         self.assertEqual(compute_size_category(647879), "100K<n<1M")
         self.assertEqual(compute_size_category(1647879), "1M<n<10M")
+
+    def test_clean_poetry_text_preserves_verses_and_strips_roman(self) -> None:
+        raw = (
+            "ہزاروں خواہشیں ایسی کہ ہر خواہش پہ دم نکلے\n"
+            "Hazaaron khwahishen aisi ke har khwahish pe dam nikle\n"
+            "---\n"
+            "بہت نکلے مرے ارمان لیکن پھر بھی کم نکلے\n"
+        )
+        cleaned = clean_poetry_text(raw)
+        self.assertIn("ہزاروں خواہشیں ایسی کہ ہر خواہش پہ دم نکلے", cleaned)
+        self.assertIn("بہت نکلے مرے ارمان لیکن پھر بھی کم نکلے", cleaned)
+        self.assertNotIn("Hazaaron", cleaned)
+        self.assertNotIn("---", cleaned)
+
+    def test_strip_wikitext_and_iter_wikimedia_xml_bz2(self) -> None:
+        xml_doc = """<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.10/">
+  <page>
+    <title>باغ و بہار</title>
+    <ns>0</ns>
+    <revision>
+      <text>{{معلومات کتاب|مصنف=میر امن}}
+'''باغ و بہار''' اردو نثر کی ایک [[کلاسیکی ادب|قدیم]] داستان ہے جسے فورٹ ولیم کالج میں لکھا گیا۔&lt;ref&gt;حوالہ&lt;/ref&gt;
+یہ کتاب سادہ اور بامحاورہ اردو زبان میں لکھی گئی اور اردو نثر کی تاریخ میں سنگ میل کی حیثیت رکھتی ہے۔
+[[زمرہ:اردو داستان]]
+== حوالہ جات ==
+تفصیل</text>
+    </revision>
+  </page>
+  <page>
+    <title>رجوع</title>
+    <ns>0</ns>
+    <revision>
+      <text>#REDIRECT [[باغ و بہار]]</text>
+    </revision>
+  </page>
+  <page>
+    <title>تبادلۂ خیال</title>
+    <ns>1</ns>
+    <revision>
+      <text>یہ صفحہ مرکزی دائرے میں نہیں ہے۔</text>
+    </revision>
+  </page>
+</mediawiki>"""
+        bz2_bytes = bz2.compress(xml_doc.encode("utf-8"))
+        with bz2.BZ2File(io.BytesIO(bz2_bytes), "rb") as stream:
+            items = list(iter_wikimedia_xml_bz2(stream))
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "باغ و بہار")
+        self.assertIn("قدیم داستان ہے", items[0]["text"])
+        self.assertNotIn("معلومات کتاب", items[0]["text"])
+        self.assertNotIn("زمرہ", items[0]["text"])
+        self.assertNotIn("تفصیل", items[0]["text"])
+
+    def test_curate_ghazals_and_shers_poetry_mode(self) -> None:
+        items = [
+            {
+                "poet": "علامہ اقبال",
+                "sher": (
+                    "ستاروں سے آگے جہاں اور بھی ہیں\n"
+                    "Sitaron se aage jahan aur bhi hain\n"
+                    "ابھی عشق کے امتحاں اور بھی ہیں"
+                ),
+            },
+            {
+                "poet": "Roman Only",
+                "sher": "Yeh sirf roman urdu ka sher hai jo reject hona chahiye.",
+            },
+        ]
+        records, summary = curate_records(
+            raw_items=items,
+            source_name="urdu-shers",
+            default_tier="heritage",
+            default_register="poetry",
+            default_domain="literature",
+            default_era="classical",
+            default_license="unknown-open-hf",
+            default_is_permissive=False,
+            is_poetry=True,
+            min_chars=35,
+        )
+        self.assertEqual(summary.total_passed, 1)
+        self.assertEqual(summary.total_rejected, 1)
+        self.assertIn("علامہ اقبال", records[0]["text"])
+        self.assertNotIn("Sitaron", records[0]["text"])
+
+    def test_strict_purity_and_ocr_gate_for_archive_books(self) -> None:
+        items = [
+            {
+                "text": (
+                    "فسانۂ عجائب اردو نثر کی ایک اہم کلاسیکی داستان ہے جس میں لکھنؤ کی تہذیب "
+                    "اور معاشرت کی عکاسی نہایت دلکش انداز میں کی گئی ہے۔ اس کے مصنف رجب علی بیگ سرور تھے "
+                    "جنہوں نے مقفع اور مسجع نثر میں یہ کتاب تصنیف کی۔"
+                )
+            },
+            {
+                "text": "ا ر د و ا د ب ک ی ا ی ک ق د ی م ک ت ا ب ج و ب ہ ت ا ہ م ہ ے ا و ر ا س م ی ں ک ئ ی ق ص ے ہ ی ں۔"
+            },
+        ]
+        records, summary = curate_records(
+            raw_items=items,
+            source_name="archive-pd-books",
+            default_tier="heritage",
+            default_register="literary",
+            default_domain="literature",
+            default_era="classical",
+            default_license="PD",
+            default_is_permissive=True,
+            min_chars=100,
+            min_script_purity=0.90,
+        )
+        self.assertEqual(summary.total_passed, 1)
+        self.assertEqual(summary.total_rejected, 1)
+        self.assertIn("ocr_garble_detected", summary.rejection_counts)
 
 
 if __name__ == "__main__":

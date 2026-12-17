@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import bz2
 from collections import Counter
 from dataclasses import asdict, dataclass, field
+import html
 import json
 import os
 from pathlib import Path
@@ -10,6 +12,9 @@ import re
 import sys
 import tempfile
 from typing import Any, Iterable, Iterator
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
 
 PIPELINES_DIR = Path(__file__).resolve().parent
 if str(PIPELINES_DIR) not in sys.path:
@@ -20,6 +25,7 @@ from normalizer import (
     analyze_document,
     build_ganjina_record,
     chunk_classical_text,
+    clean_poetry_text,
 )
 
 DEFAULT_REPO_ID = "Asadbuilds/GanjinaUrdu"
@@ -116,20 +122,208 @@ def resolve_wikimedia_ur_stream(
 
 def extract_text_and_title(item: dict[str, Any]) -> tuple[str, str]:
     raw_text = ""
-    for key in ("text", "content", "poem", "ghazal", "poetry", "Content", "Poem", "Text"):
-        val = item.get(key)
+    lowered = {str(k).lower(): v for k, v in item.items()}
+    for key in (
+        "text",
+        "content",
+        "poem",
+        "ghazal",
+        "sher",
+        "shair",
+        "couplet",
+        "verse",
+        "poetry",
+        "body",
+    ):
+        val = item.get(key) or lowered.get(key)
         if val:
             raw_text = str(val)
             break
 
     title = ""
-    for key in ("title", "Title", "poet", "Poet"):
-        val = item.get(key)
+    for key in ("title", "poet", "author", "poet_name"):
+        val = item.get(key) or lowered.get(key)
         if val:
             title = str(val).strip()
             break
 
     return raw_text, title
+
+
+WIKI_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+WIKI_REF_BLOCK_RE = re.compile(r"<ref\b[^>]*>.*?</ref>", re.DOTALL | re.IGNORECASE)
+WIKI_REF_SELF_RE = re.compile(r"<ref\b[^>]*/\s*>", re.IGNORECASE)
+WIKI_NOINCLUDE_RE = re.compile(r"<noinclude>.*?</noinclude>", re.DOTALL | re.IGNORECASE)
+WIKI_PAGES_TAG_RE = re.compile(r"<pages?\b[^>]*/?\s*>", re.IGNORECASE)
+WIKI_HTML_TAG_RE = re.compile(r"<[^>]+>")
+WIKI_FILE_LINK_RE = re.compile(
+    r"\[\[(?:Category|File|Image|زمرہ|فائل|تصویر):[^\]]+\]\]",
+    re.IGNORECASE,
+)
+WIKI_SIMPLE_TEMPLATE_RE = re.compile(r"\{\{[^{}]*\}\}")
+WIKI_PIPED_LINK_RE = re.compile(r"\[\[[^|\]]+\|([^\]]+)\]\]")
+WIKI_PLAIN_LINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
+WIKI_HEADING_RE = re.compile(r"^=+\s*(.*?)\s*=+$", re.MULTILINE)
+WIKI_REDIRECT_RE = re.compile(r"^\s*#(?:redirect|رجوع_مکرر)\b", re.IGNORECASE)
+USER_AGENT = "GanjinaUrdu/2.5 (+https://github.com/AsadFSD/Ganjina)"
+PERMISSIVE_HF_LICENSES = frozenset(
+    {
+        "cc0-1.0",
+        "pd",
+        "public-domain",
+        "mit",
+        "apache-2.0",
+        "odc-by",
+        "odc-by-1.0",
+        "cc-by-4.0",
+        "cc-by-3.0",
+    }
+)
+
+
+def strip_wikitext(raw: str) -> str:
+    if not raw:
+        return ""
+    text = html.unescape(raw)
+    text = WIKI_COMMENT_RE.sub("", text)
+    text = WIKI_REF_BLOCK_RE.sub("", text)
+    text = WIKI_REF_SELF_RE.sub("", text)
+    text = WIKI_NOINCLUDE_RE.sub("", text)
+    text = WIKI_PAGES_TAG_RE.sub("", text)
+    text = WIKI_FILE_LINK_RE.sub("", text)
+    for _ in range(6):
+        updated = WIKI_SIMPLE_TEMPLATE_RE.sub("", text)
+        if updated == text:
+            break
+        text = updated
+    text = WIKI_PIPED_LINK_RE.sub(r"\1", text)
+    text = WIKI_PLAIN_LINK_RE.sub(r"\1", text)
+    text = WIKI_HTML_TAG_RE.sub(" ", text)
+    text = text.replace("'''", "").replace("''", "")
+    text = WIKI_HEADING_RE.sub(r"\1", text)
+    return clean_wiki_text(text)
+
+
+def iter_wikimedia_xml_bz2(stream: Any) -> Iterator[dict[str, Any]]:
+    for _, elem in ET.iterparse(stream, events=("end",)):
+        if elem.tag.rsplit("}", 1)[-1] != "page":
+            continue
+        ns = ""
+        title = ""
+        raw_text = ""
+        for child in elem:
+            local = child.tag.rsplit("}", 1)[-1]
+            if local == "ns" and child.text:
+                ns = child.text.strip()
+            elif local == "title" and child.text:
+                title = child.text.strip()
+            elif local == "revision":
+                for rev_child in child:
+                    if rev_child.tag.rsplit("}", 1)[-1] == "text" and rev_child.text:
+                        raw_text = rev_child.text
+                        break
+        elem.clear()
+        if ns != "0" or not raw_text or WIKI_REDIRECT_RE.match(raw_text):
+            continue
+        cleaned = strip_wikitext(raw_text)
+        if cleaned:
+            yield {"title": title, "text": cleaned}
+
+
+def stream_wikimedia_dump(project: str, chunk_long: bool = False) -> Iterator[dict[str, Any]]:
+    url = f"https://dumps.wikimedia.org/{project}/latest/{project}-latest-pages-articles.xml.bz2"
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    with tempfile.TemporaryDirectory() as tmpdir:
+        dump_path = Path(tmpdir) / f"{project}.xml.bz2"
+        print(f"Downloading {url}...")
+        with urllib.request.urlopen(req, timeout=120) as resp, dump_path.open("wb") as out:
+            while True:
+                buf = resp.read(1024 * 1024)
+                if not buf:
+                    break
+                out.write(buf)
+        with bz2.open(dump_path, "rb") as stream:
+            for item in iter_wikimedia_xml_bz2(stream):
+                text = item["text"]
+                title = item["title"]
+                if chunk_long and len(text) > 2200:
+                    for chunk in chunk_classical_text(text, title=title, target_chars=1800, min_chunk_chars=200):
+                        yield {"text": chunk}
+                else:
+                    yield item
+
+
+def stream_archive_urdu_books(
+    max_books: int = 50,
+    max_file_bytes: int = 15_000_000,
+) -> Iterator[dict[str, Any]]:
+    query = urllib.parse.quote("language:Urdu AND mediatype:texts AND year:[1800 TO 1950]")
+    search_url = (
+        f"https://archive.org/advancedsearch.php?q={query}"
+        f"&fl[]=identifier&fl[]=title&fl[]=year&rows={max_books}&output=json"
+    )
+    req = urllib.request.Request(search_url, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        payload = json.loads(resp.read().decode("utf-8"))
+    docs = payload.get("response", {}).get("docs", [])
+    for doc in docs:
+        identifier = str(doc.get("identifier", "")).strip()
+        title = str(doc.get("title", "")).strip()
+        if not identifier:
+            continue
+        meta_url = f"https://archive.org/metadata/{urllib.parse.quote(identifier)}"
+        try:
+            meta_req = urllib.request.Request(meta_url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(meta_req, timeout=60) as mresp:
+                meta = json.loads(mresp.read().decode("utf-8"))
+        except Exception:
+            continue
+        files = meta.get("files", [])
+        target_name = ""
+        for fobj in files:
+            name = str(fobj.get("name", ""))
+            size = int(fobj.get("size", 0) or 0)
+            if (name.endswith("_djvu.txt") or name.endswith(".txt")) and 1000 <= size <= max_file_bytes:
+                target_name = name
+                if name.endswith("_djvu.txt"):
+                    break
+        if not target_name:
+            continue
+        dl_url = f"https://archive.org/download/{urllib.parse.quote(identifier)}/{urllib.parse.quote(target_name)}"
+        try:
+            dl_req = urllib.request.Request(dl_url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(dl_req, timeout=120) as dresp:
+                raw_text = dresp.read().decode("utf-8", errors="ignore")
+        except Exception:
+            continue
+        for chunk in chunk_classical_text(raw_text, title=title, target_chars=1800, min_chunk_chars=250):
+            yield {
+                "text": chunk,
+                "source": f"archive-{identifier}",
+                "era": "classical",
+                "license": "PD",
+                "is_permissive": True,
+            }
+
+
+def resolve_hf_dataset_license(
+    dataset_id: str, fallback: str = "unknown-open-hf"
+) -> tuple[str, bool]:
+    try:
+        from huggingface_hub import HfApi
+
+        info = HfApi(token=os.environ.get("HF_TOKEN")).dataset_info(dataset_id)
+        card_data = getattr(info, "card_data", None)
+        raw_lic = getattr(card_data, "license", None) if card_data else None
+        if isinstance(raw_lic, list) and raw_lic:
+            lic = str(raw_lic[0]).strip()
+        elif raw_lic:
+            lic = str(raw_lic).strip()
+        else:
+            lic = fallback
+    except Exception:
+        lic = fallback
+    return lic, lic.lower() in PERMISSIVE_HF_LICENSES
 
 
 def load_text_directory(
@@ -159,7 +353,11 @@ def load_hub_dedup_hashes(repo_id: str) -> set[str]:
     token = os.environ.get("HF_TOKEN")
     api = HfApi(token=token)
     files = api.list_repo_files(repo_id=repo_id, repo_type="dataset")
-    parquet_files = sorted(f for f in files if f.startswith("data/") and f.endswith(".parquet"))
+    parquet_files = sorted(
+        f
+        for f in files
+        if f.startswith("data/") and not f.startswith("data/gold/") and f.endswith(".parquet")
+    )
 
     seen: set[str] = set()
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -192,7 +390,9 @@ def curate_records(
     default_license: str,
     default_is_permissive: bool,
     is_wiki: bool = False,
+    is_poetry: bool = False,
     min_chars: int | None = None,
+    min_script_purity: float | None = None,
     max_docs: int | None = None,
     initial_seen_hashes: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], AuditSummary]:
@@ -215,6 +415,8 @@ def curate_records(
         total_seen += 1
 
         raw_text, title = extract_text_and_title(item)
+        if is_poetry:
+            raw_text = clean_poetry_text(raw_text)
         if title and not raw_text.lstrip().startswith(title):
             raw_text = f"{title}\n\n{raw_text}" if raw_text else title
 
@@ -229,6 +431,8 @@ def curate_records(
         )
 
         reasons = list(result.rejection_reasons)
+        if min_script_purity is not None and result.script_purity < min_script_purity:
+            reasons.append("strict_purity_threshold")
         if is_wiki and result.passed and is_wiki_stub(result.normalized_text, effective_min_chars):
             reasons.append("wiki_bot_stub")
 
@@ -373,7 +577,17 @@ def main() -> None:
     )
     parser.add_argument(
         "--source",
-        choices=("urwiki", "wikibooks", "poetry", "json", "textdir"),
+        choices=(
+            "urwiki",
+            "wikisource",
+            "wikibooks",
+            "poetry",
+            "ghazals",
+            "shers",
+            "archive",
+            "json",
+            "textdir",
+        ),
         required=True,
         help="Upstream source to curate.",
     )
@@ -401,6 +615,7 @@ def main() -> None:
     )
     parser.add_argument("--shard-size", type=int, default=25000)
     parser.add_argument("--max-docs", type=int, default=None)
+    parser.add_argument("--max-books", type=int, default=50)
     parser.add_argument("--seed-dedup-from-hub", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--push-to-hub", action="store_true")
@@ -408,6 +623,8 @@ def main() -> None:
     args = parser.parse_args()
 
     min_chars: int | None = None
+    min_script_purity: float | None = None
+    is_poetry = False
     if args.source == "json":
         if not args.input_path:
             parser.error("--input-path is required when --source json")
@@ -445,19 +662,72 @@ def main() -> None:
         default_license = args.license or "unknown-open-hf"
         default_is_permissive = False
         is_wiki = False
+        is_poetry = True
         min_chars = 80
         tier_dir = "tier1_heritage"
+    elif args.source == "ghazals":
+        print("Streaming keplersystems/UrduGhazals-25k...")
+        raw_items = iter_hf_stream("keplersystems/UrduGhazals-25k")
+        resolved_lic, resolved_perm = resolve_hf_dataset_license("keplersystems/UrduGhazals-25k")
+        source_name = "urdu-ghazals"
+        default_tier = args.tier or "heritage"
+        default_register = "poetry"
+        default_domain = "literature"
+        default_era = "classical"
+        default_license = args.license or resolved_lic
+        default_is_permissive = (
+            default_license.lower() in PERMISSIVE_HF_LICENSES if args.license else resolved_perm
+        )
+        is_wiki = False
+        is_poetry = True
+        min_chars = 60
+        tier_dir = "tier1_heritage"
+    elif args.source == "shers":
+        print("Streaming keplersystems/UrduShers-10k...")
+        raw_items = iter_hf_stream("keplersystems/UrduShers-10k")
+        resolved_lic, resolved_perm = resolve_hf_dataset_license("keplersystems/UrduShers-10k")
+        source_name = "urdu-shers"
+        default_tier = args.tier or "heritage"
+        default_register = "poetry"
+        default_domain = "literature"
+        default_era = "classical"
+        default_license = args.license or resolved_lic
+        default_is_permissive = (
+            default_license.lower() in PERMISSIVE_HF_LICENSES if args.license else resolved_perm
+        )
+        is_wiki = False
+        is_poetry = True
+        min_chars = 35
+        tier_dir = "tier1_heritage"
+    elif args.source == "wikisource":
+        raw_items = stream_wikimedia_dump("urwikisource", chunk_long=True)
+        source_name = "urwikisource"
+        default_tier = args.tier or "heritage"
+        default_register = "literary"
+        default_domain = "literature"
+        default_era = "classical"
+        default_license = args.license or "CC-BY-SA-4.0"
+        default_is_permissive = False
+        is_wiki = True
+        min_chars = 150
+        tier_dir = "tier1_heritage"
+    elif args.source == "archive":
+        print(f"Fetching up to {args.max_books} pre-1950 public-domain Urdu books from archive.org...")
+        raw_items = stream_archive_urdu_books(max_books=args.max_books)
+        source_name = "archive-pd-books"
+        default_tier = args.tier or "heritage"
+        default_register = "literary"
+        default_domain = "literature"
+        default_era = "classical"
+        default_license = args.license or "PD"
+        default_is_permissive = True
+        is_wiki = False
+        min_chars = 250
+        min_script_purity = 0.90
+        tier_dir = "tier1_heritage"
     elif args.source == "wikibooks":
-        resolved = resolve_wikimedia_ur_stream(("wikimedia/wikibooks", "wikimedia/wikisource"))
-        if resolved is None:
-            print("No Urdu config found in wikimedia/wikibooks or wikimedia/wikisource; skipping.")
-            raw_items = iter(())
-            source_name = "urwikibooks"
-        else:
-            ds_id, config = resolved
-            print(f"Streaming {ds_id} ({config})...")
-            raw_items = iter_hf_stream(ds_id, config)
-            source_name = "urwikibooks" if "wikibooks" in ds_id else "urwikisource"
+        raw_items = stream_wikimedia_dump("urwikibooks", chunk_long=False)
+        source_name = "urwikibooks"
         default_tier = args.tier or "knowledge"
         default_register = "educational"
         default_domain = "education"
@@ -465,6 +735,7 @@ def main() -> None:
         default_license = args.license or "CC-BY-SA-4.0"
         default_is_permissive = False
         is_wiki = True
+        min_chars = 200
         tier_dir = "tier2_knowledge"
     else:
         config = resolve_wikimedia_config("wikimedia/wikipedia", "20231101.ur")
@@ -494,7 +765,9 @@ def main() -> None:
         default_license=default_license,
         default_is_permissive=default_is_permissive,
         is_wiki=is_wiki,
+        is_poetry=is_poetry,
         min_chars=min_chars,
+        min_script_purity=min_script_purity,
         max_docs=args.max_docs,
         initial_seen_hashes=initial_hashes,
     )
