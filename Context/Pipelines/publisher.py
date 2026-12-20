@@ -53,6 +53,12 @@ def compute_hub_stats(repo_id: str) -> dict[str, Any]:
     quality_counts: Counter[str] = Counter()
     gold_docs = 0
     has_gold_split = False
+    instruct_docs = 0
+    has_instruct_split = False
+    parallel_docs = 0
+    has_parallel_split = False
+    eval_docs = 0
+    has_eval_split = False
 
     with tempfile.TemporaryDirectory() as tmpdir:
         for rel_path in parquet_files:
@@ -63,6 +69,19 @@ def compute_hub_stats(repo_id: str) -> dict[str, Any]:
                 token=token,
                 local_dir=tmpdir,
             )
+            if rel_path.startswith("data/instruct/"):
+                has_instruct_split = True
+                instruct_docs += int(pq.read_metadata(local_path).num_rows)
+                continue
+            if rel_path.startswith("data/parallel/"):
+                has_parallel_split = True
+                parallel_docs += int(pq.read_metadata(local_path).num_rows)
+                continue
+            if rel_path.startswith("data/eval/"):
+                has_eval_split = True
+                eval_docs += int(pq.read_metadata(local_path).num_rows)
+                continue
+
             table = pq.read_table(
                 local_path,
                 columns=[
@@ -115,6 +134,12 @@ def compute_hub_stats(repo_id: str) -> dict[str, Any]:
         "parquet_files_count": len(parquet_files),
         "has_gold_split": has_gold_split,
         "gold_docs": gold_docs,
+        "has_instruct_split": has_instruct_split,
+        "instruct_docs": instruct_docs,
+        "has_parallel_split": has_parallel_split,
+        "parallel_docs": parallel_docs,
+        "has_eval_split": has_eval_split,
+        "eval_docs": eval_docs,
         "tiers": formatted_tiers,
         "quality_distribution": dict(sorted(quality_counts.items())),
         "totals": {
@@ -135,6 +160,7 @@ def render_dataset_card(
     benchmark: dict[str, Any] | None = None,
     tokenizer_report: dict[str, Any] | None = None,
     evaluation_report: dict[str, Any] | None = None,
+    purity_audit: dict[str, Any] | None = None,
     doi: str | None = None,
 ) -> str:
     tiers = stats.get("tiers", {})
@@ -143,6 +169,9 @@ def render_dataset_card(
     size_category = compute_size_category(int(totals.get("docs", 0)))
     clean_doi = doi.strip() if isinstance(doi, str) and doi.strip() else None
     has_gold = bool(stats.get("has_gold_split", False))
+    has_instruct = bool(stats.get("has_instruct_split", False))
+    has_parallel = bool(stats.get("has_parallel_split", False))
+    has_eval = bool(stats.get("has_eval_split", False))
 
     rows_md: list[str] = []
     tier_labels = {
@@ -257,15 +286,72 @@ Zero-shot evaluation on `{evaluation_report.get('model_id', 'N/A')}` across **{e
   - split: train
     path: data/gold/*.parquet
 """ if has_gold else ""
+    instruct_config_yaml = """- config_name: instruct
+  data_files:
+  - split: train
+    path: data/instruct/*.parquet
+""" if has_instruct else ""
+    parallel_config_yaml = """- config_name: parallel
+  data_files:
+  - split: train
+    path: data/parallel/*.parquet
+""" if has_parallel else ""
+    eval_config_yaml = """- config_name: eval
+  data_files:
+  - split: test
+    path: data/eval/*.parquet
+""" if has_eval else ""
 
     gold_quickstart = (
         f'\ngold = load_dataset("{repo_id}", "gold", split="train")' if has_gold else ""
+    )
+    instruct_quickstart = (
+        f'\ninstruct = load_dataset("{repo_id}", "instruct", split="train")' if has_instruct else ""
+    )
+    parallel_quickstart = (
+        f'\nparallel = load_dataset("{repo_id}", "parallel", split="train")' if has_parallel else ""
+    )
+    eval_quickstart = (
+        f'\neval_ds = load_dataset("{repo_id}", "eval", split="test")' if has_eval else ""
     )
     gold_tier_bullet = (
         f"\n- **`gold` (High-Quality Subset):** `{int(stats.get('gold_docs', 0)):,}` high-purity (`>= 0.95`), high-quality (`score >= 4`) Urdu documents ready for direct LLM pretraining."
         if has_gold
         else ""
     )
+    instruct_tier_bullet = (
+        f"\n- **`instruct` (Bilingual SFT):** `{int(stats.get('instruct_docs', 0)):,}` canonical Urdu instruction-response pairs."
+        if has_instruct
+        else ""
+    )
+    parallel_tier_bullet = (
+        f"\n- **`parallel` (Urdu-English Translation):** `{int(stats.get('parallel_docs', 0)):,}` decontaminated English-Urdu parallel sentence pairs."
+        if has_parallel
+        else ""
+    )
+    eval_tier_bullet = (
+        f"\n- **`eval` (Held-Out Benchmark Split):** `{int(stats.get('eval_docs', 0)):,}` 13-gram decontaminated held-out evaluation documents."
+        if has_eval
+        else ""
+    )
+
+    purity_section = ""
+    if purity_audit:
+        purity_section = f"""
+---
+
+## 7-Gate Purity & Decontamination Audit
+
+| Gate / Metric | Measured Result |
+| :--- | ---: |
+| Audited Sample Size | **{purity_audit.get('docs_audited', 0):,}** |
+| Mean Nastaliq Script Purity | **{purity_audit.get('mean_script_purity', 0.0):.4f}** |
+| Broken UTF-8 Documents | **{purity_audit.get('broken_utf8_docs', 0):,}** |
+| Unmasked PII Hits | **{purity_audit.get('unmasked_pii_hits', 0):,}** |
+| Cross-Source Near-Duplicate Rate | **{purity_audit.get('near_duplicate_rate_pct', 0.0):.2f}%** |
+| Repetitive Boilerplate Rate | **{purity_audit.get('repetitive_boilerplate_rate_pct', 0.0):.2f}%** |
+| Benchmark Contamination Hits (Belebele/FLORES/Eval) | **{purity_audit.get('benchmark_contamination_hits', 0):,}** |
+"""
 
     doi_bullet = f"\n- **DOI:** https://doi.org/{clean_doi}" if clean_doi else ""
     doi_bibtex = f"  doi    = {{{clean_doi}}},\n" if clean_doi else ""
@@ -310,7 +396,7 @@ configs:
   data_files:
   - split: train
     path: data/tier3_web_refined/*.parquet
-{gold_config_yaml}---
+{gold_config_yaml}{instruct_config_yaml}{parallel_config_yaml}{eval_config_yaml}---
 
 # Ganjina-Urdu
 
@@ -325,14 +411,21 @@ A cleaned, deduplicated Nastaliq Urdu (`urd_Arab`) text dataset organized into t
 | Tier | Documents | Words | Characters | Permissive Docs (`is_permissive=true`) | Mean Script Purity |
 | :--- | ---: | ---: | ---: | ---: | ---: |
 {stats_table}
-{quality_section}{benchmark_section}{tokenizer_section}{evaluation_section}
+{quality_section}{purity_section}{benchmark_section}{tokenizer_section}{evaluation_section}
+---
+
+## Proven Downstream Models
+
+- **[`Asadbuilds/Bayaan-4B`](https://huggingface.co/Asadbuilds/Bayaan-4B)** (`Qwen3-4B-Instruct-2507` base): **-38.23% Urdu perplexity**, **76.0% stress-suite pass rate** (2.1x baseline), **0.0% loop rate**, **99.48% Nastaliq script purity** ([GGUF](https://huggingface.co/Asadbuilds/Bayaan-4B-GGUF)).
+- **[`Asadbuilds/Bayaan-3B`](https://huggingface.co/Asadbuilds/Bayaan-3B)** (`Qwen2.5-3B` base): **-39.27% Urdu perplexity**, **-11.68% Bits per Byte**, **+2.5% Belebele Urdu** ([GGUF](https://huggingface.co/Asadbuilds/Bayaan-3B-GGUF)).
+
 ---
 
 ## Tiers
 
 - **`heritage` (Tier 1):** Public-domain Urdu idioms, proverbs, classical prose, and poetry with original diacritics kept intact.
 - **`knowledge` (Tier 2):** Cleaned Urdu Wikipedia and Wikibooks articles with short bot-stubs, reference footers, and wiki markup removed.
-- **`web_refined` (Tier 3):** Filtered, deduplicated, and PII-redacted Urdu web pages scored from `0 to 5` for text quality.{gold_tier_bullet}
+- **`web_refined` (Tier 3):** Filtered, MinHash near-deduplicated, and PII-redacted Urdu web pages scored from `0 to 5` for educational quality.{gold_tier_bullet}{instruct_tier_bullet}{parallel_tier_bullet}{eval_tier_bullet}
 
 ## Quick Start
 
@@ -340,7 +433,7 @@ A cleaned, deduplicated Nastaliq Urdu (`urd_Arab`) text dataset organized into t
 from datasets import load_dataset
 
 ds = load_dataset("{repo_id}", split="train")
-heritage = load_dataset("{repo_id}", "heritage", split="train"){gold_quickstart}
+heritage = load_dataset("{repo_id}", "heritage", split="train"){gold_quickstart}{instruct_quickstart}{parallel_quickstart}{eval_quickstart}
 permissive = ds.filter(lambda x: x["is_permissive"])
 high_quality = ds.filter(lambda x: x["quality_score"] >= 4)
 ```
@@ -382,6 +475,7 @@ Each row keeps its original upstream `license` label and an `is_permissive` flag
 
 
 def publish_card_to_hub(card_markdown: str, repo_id: str) -> None:
+    os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
     from huggingface_hub import HfApi
 
     token = os.environ.get("HF_TOKEN")
@@ -418,6 +512,7 @@ def main() -> None:
     parser.add_argument("--benchmark-json", type=Path, default=None)
     parser.add_argument("--tokenizer-json", type=Path, default=None)
     parser.add_argument("--evaluation-json", type=Path, default=None)
+    parser.add_argument("--purity-audit-json", type=Path, default=None)
     parser.add_argument("--doi", default=None)
     parser.add_argument("--push-to-hub", action="store_true")
     args = parser.parse_args()
@@ -425,6 +520,7 @@ def main() -> None:
     benchmark = load_optional_json(args.benchmark_json)
     tokenizer_report = load_optional_json(args.tokenizer_json)
     evaluation_report = load_optional_json(args.evaluation_json)
+    purity_audit = load_optional_json(args.purity_audit_json)
 
     print(f"Inspecting Parquet shards in {args.repo_id}...")
     stats = compute_hub_stats(args.repo_id)
@@ -434,6 +530,7 @@ def main() -> None:
         benchmark=benchmark,
         tokenizer_report=tokenizer_report,
         evaluation_report=evaluation_report,
+        purity_audit=purity_audit,
         doi=args.doi,
     )
 

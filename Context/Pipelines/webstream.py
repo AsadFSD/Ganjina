@@ -22,12 +22,21 @@ from normalizer import (
     build_ganjina_record,
     strip_diacritics,
 )
+from qualityv3 import (
+    BenchmarkDecontaminator,
+    MinHashLSHIndex,
+    clean_paragraphs_v3,
+    classify_urdu_domain,
+    score_urdu_edu,
+)
 
 SOURCE_METADATA: dict[str, tuple[str, bool]] = {
     "fineweb2": ("ODC-By-1.0", True),
     "fineweb2-urd": ("ODC-By-1.0", True),
     "madlad400": ("ODC-By-1.0", True),
     "hplt2": ("CC0-1.0", True),
+    "hplt3": ("CC0-1.0", True),
+    "sangraha": ("CC0-1.0", True),
     "culturax": ("CulturaX-Research", False),
 }
 
@@ -36,6 +45,8 @@ SHARD_PREFIXES: dict[str, str] = {
     "fineweb2-urd": "fineweb2_urd",
     "madlad400": "madlad400_ur",
     "hplt2": "hplt2_urd",
+    "hplt3": "hplt3_urd",
+    "sangraha": "sangraha_ur",
     "culturax": "culturax_ur",
 }
 
@@ -233,6 +244,7 @@ def write_and_maybe_upload_shard(
     pq.write_table(table, shard_path, compression="zstd")
 
     if push_to_hub:
+        os.environ.setdefault("HF_HUB_DISABLE_XET", "1")
         from huggingface_hub import HfApi
 
         token = os.environ.get("HF_TOKEN")
@@ -290,6 +302,17 @@ def iter_upstream_stream(source: str) -> Iterator[dict[str, Any]]:
         ds = load_dataset("json", data_files=data_files, split="train", streaming=True)
     elif source == "hplt2":
         ds = load_dataset("HPLT/HPLT2.0_cleaned", "urd_Arab", split="train", streaming=True)
+    elif source == "hplt3":
+        ds = load_dataset("HPLT/HPLT3.0", "urd_Arab", split="train", streaming=True)
+    elif source == "sangraha":
+        for cfg in ("verified", "unverified"):
+            try:
+                ds_part = load_dataset("ai4bharat/sangraha", data_dir=f"{cfg}/urd", split="train", streaming=True)
+                for row in ds_part:
+                    yield dict(row)
+            except Exception:
+                continue
+        return
     elif source == "culturax":
         ds = load_dataset(
             "uonlp/CulturaX",
@@ -322,6 +345,10 @@ def curate_tier3_stream(
     cleanup_shards: bool = False,
     initial_seen_hashes: set[str] | None = None,
     gold_only: bool = False,
+    checkpoint_dir: Path | None = None,
+    resume: bool = False,
+    decontaminate: bool = False,
+    eval_hashes_path: Path | None = None,
 ) -> tuple[list[dict[str, Any]], Tier3AuditSummary]:
     gpu_scorer = UrduGPUQualityScorer() if scorer_mode == "gpu" else None
     default_license, default_permissive = SOURCE_METADATA.get(
@@ -330,6 +357,23 @@ def curate_tier3_stream(
     shard_prefix = SHARD_PREFIXES.get(source_name, source_name)
     effective_min_quality = max(min_quality, 4) if gold_only else min_quality
     hub_subfolder = "data/gold" if gold_only else "data/tier3_web_refined"
+
+    ckpt_path = checkpoint_dir / f"{source_name}-checkpoint.json" if checkpoint_dir else None
+    lsh_path = checkpoint_dir / f"{source_name}-minhash.json" if checkpoint_dir else None
+    lsh_index = (
+        MinHashLSHIndex.load_checkpoint(lsh_path)
+        if (resume and lsh_path is not None and lsh_path.exists())
+        else MinHashLSHIndex()
+    )
+
+    decontam: BenchmarkDecontaminator | None = None
+    if decontaminate:
+        decontam = (
+            BenchmarkDecontaminator.load_hashes(eval_hashes_path)
+            if (eval_hashes_path is not None and eval_hashes_path.exists())
+            else BenchmarkDecontaminator()
+        )
+        decontam.load_eval_and_benchmarks(include_hf_benchmarks=True)
 
     seen_exact: set[str] = set(initial_seen_hashes) if initial_seen_hashes else set()
     seen_prefix: set[str] = set()
@@ -351,6 +395,34 @@ def curate_tier3_stream(
     total_chars = 0
     total_words = 0
     shards_written = 0
+    raw_idx = 0
+
+    if resume and ckpt_path is not None and ckpt_path.exists():
+        ckpt = json.loads(ckpt_path.read_text(encoding="utf-8"))
+        skip_docs = max(skip_docs, int(ckpt.get("last_raw_index", 0)))
+        start_shard = max(start_shard, int(ckpt.get("next_start_shard", start_shard)))
+
+    def save_progress() -> None:
+        if ckpt_path is not None and not dry_run:
+            ckpt_path.parent.mkdir(parents=True, exist_ok=True)
+            ckpt_path.write_text(
+                json.dumps(
+                    {
+                        "source": source_name,
+                        "last_raw_index": raw_idx,
+                        "next_start_shard": start_shard + shards_written,
+                        "total_seen": total_seen,
+                        "total_passed": total_passed,
+                        "shards_written": shards_written,
+                        "exact_dups": exact_dups,
+                        "near_dups": near_dups,
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            if lsh_path is not None:
+                lsh_index.save_checkpoint(lsh_path)
 
     def flush_shard_if_ready(force: bool = False) -> None:
         nonlocal shards_written
@@ -368,6 +440,7 @@ def curate_tier3_stream(
                 hub_subfolder=hub_subfolder,
             )
             shards_written += 1
+            save_progress()
 
     def finalize_candidates() -> None:
         nonlocal total_passed, low_quality, purity_sum, total_chars, total_words
@@ -389,11 +462,12 @@ def curate_tier3_stream(
                 low_quality += 1
                 continue
 
+            inferred_domain = str(item.get("domain") or classify_urdu_domain(result.normalized_text))
             record = build_ganjina_record(
                 result=result,
                 tier="web_refined",
                 register="web_prose",
-                domain=str(item.get("domain", "general")),
+                domain=inferred_domain,
                 era="modern",
                 source=str(item.get("source", shard_prefix)),
                 license_name=str(item.get("license", default_license)),
@@ -416,6 +490,7 @@ def curate_tier3_stream(
         pending_candidates.clear()
 
     for item in raw_items:
+        raw_idx += 1
         if skipped < skip_docs:
             skipped += 1
             continue
@@ -424,25 +499,31 @@ def curate_tier3_stream(
         total_seen += 1
 
         raw_text = str(item.get("text", "") or "")
-        result = analyze_document(raw_text, tier="web_refined", min_chars=min_chars)
+        cleaned_para_text, _ = clean_paragraphs_v3(raw_text)
+        result = analyze_document(cleaned_para_text, tier="web_refined", min_chars=min_chars)
         if not result.passed:
             total_rejected += 1
             for reason in result.rejection_reasons:
                 rejection_counter[reason.split("(", 1)[0]] += 1
             continue
 
+        if decontam is not None and decontam.is_contaminated(result.normalized_text):
+            total_rejected += 1
+            rejection_counter["benchmark_contaminated"] += 1
+            continue
+
         if result.dedup_hash in seen_exact:
             exact_dups += 1
             continue
         prefix_hash = compute_prefix_hash(result.normalized_text)
-        if prefix_hash in seen_prefix:
+        if prefix_hash in seen_prefix or lsh_index.check_and_add(result.normalized_text):
             near_dups += 1
             continue
 
         seen_exact.add(result.dedup_hash)
         seen_prefix.add(prefix_hash)
 
-        h_score = score_urdu_quality(
+        h_score = score_urdu_edu(
             result.normalized_text,
             result.script_purity,
             result.urdu_marker_hits,
@@ -486,7 +567,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--source",
-        choices=("fineweb2", "madlad400", "hplt2", "culturax"),
+        choices=("fineweb2", "madlad400", "hplt2", "hplt3", "sangraha", "culturax"),
         default="fineweb2",
         help="Upstream Tier 3 Urdu web corpus.",
     )
@@ -513,6 +594,10 @@ def main() -> None:
         default="heuristic",
     )
     parser.add_argument("--seed-dedup-from-hub", action="store_true")
+    parser.add_argument("--checkpoint-dir", type=Path, default=None)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--decontaminate", action="store_true")
+    parser.add_argument("--eval-hashes", type=Path, default=None)
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--push-to-hub", action="store_true")
     parser.add_argument("--cleanup-shards", action="store_true")
@@ -541,6 +626,10 @@ def main() -> None:
         cleanup_shards=args.cleanup_shards,
         initial_seen_hashes=initial_hashes,
         gold_only=args.gold_only,
+        checkpoint_dir=args.checkpoint_dir,
+        resume=args.resume,
+        decontaminate=args.decontaminate,
+        eval_hashes_path=args.eval_hashes,
     )
 
     summary_json = json.dumps(asdict(summary), ensure_ascii=False, indent=2)

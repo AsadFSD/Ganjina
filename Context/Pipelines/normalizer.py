@@ -10,7 +10,7 @@ import re
 import unicodedata
 from typing import Any
 
-STANDARD_VERSION = "2.5.0"
+STANDARD_VERSION = "3.0.0"
 
 URDU_CHAR_MAP = str.maketrans(
     {

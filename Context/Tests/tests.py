@@ -45,6 +45,14 @@ from normalizer import (
     strip_diacritics,
 )
 from publisher import compute_size_category, render_dataset_card
+from qualityv3 import (
+    BenchmarkDecontaminator,
+    MinHashLSHIndex,
+    clean_paragraphs_v3,
+    classify_urdu_domain,
+    compute_repeat_ratios,
+    score_urdu_edu,
+)
 from tokenizer import iter_clean_training_texts, summarize_fertility
 from webstream import curate_tier3_stream, score_urdu_quality
 
@@ -198,7 +206,7 @@ class TestGanjinaV2Suite(unittest.TestCase):
         }
         self.assertEqual(set(rec.keys()), expected_keys)
         self.assertEqual(rec["standard_version"], STANDARD_VERSION)
-        self.assertEqual(STANDARD_VERSION, "2.5.0")
+        self.assertEqual(STANDARD_VERSION, "3.0.0")
         self.assertTrue(rec["id"].startswith("ganjina-knowledge-"))
         self.assertTrue(rec["is_permissive"])
 
@@ -750,6 +758,166 @@ class TestGanjinaV2Suite(unittest.TestCase):
         self.assertEqual(summary.total_passed, 1)
         self.assertEqual(summary.total_rejected, 1)
         self.assertIn("ocr_garble_detected", summary.rejection_counts)
+
+
+class TestGanjinaV3Suite(unittest.TestCase):
+    def test_minhash_lsh_detects_near_duplicates_and_persists(self) -> None:
+        doc1 = (
+            "لاہور پاکستان کا ایک تاریخی اور ثقافتی شہر ہے جہاں بادشاہی مسجد اور مینار پاکستان واقع ہیں۔ "
+            "اس شہر کی ادبی روایات صدیوں پرانی ہیں اور یہاں بڑے بڑے شعراء گزرے ہیں۔"
+        )
+        doc2 = (
+            "لاہور پاکستان کا ایک تاریخی اور ثقافتی شہر ہے جہاں بادشاہی مسجد اور مینار پاکستان واقع ہیں۔ "
+            "اس شہر کی ادبی روایات صدیوں پرانی ہیں اور یہاں بڑے بڑے شعراء گزرے ہیں مزید پڑھیں۔"
+        )
+        doc3 = (
+            "سائنسی تحقیق میں مشاہدہ اور تجربہ بنیادی حیثیت رکھتے ہیں تاکہ فطری قوانین کو سمجھا جا سکے۔ "
+            "جدید کمپیوٹر ٹیکنالوجی نے دنیا بھر میں تعلیم اور معیشت کے نظام کو بدل دیا ہے۔"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            ckpt = Path(tmpdir) / "lsh.json"
+            idx = MinHashLSHIndex()
+            self.assertFalse(idx.check_and_add(doc1))
+            self.assertTrue(idx.check_and_add(doc2))
+            idx.save_checkpoint(ckpt)
+
+            reloaded = MinHashLSHIndex.load_checkpoint(ckpt)
+            self.assertTrue(reloaded.is_near_duplicate(doc2))
+            self.assertFalse(reloaded.check_and_add(doc3))
+
+    def test_clean_paragraphs_v3_strips_boilerplate_and_dups(self) -> None:
+        raw = (
+            "اردو ادب میں نثر نگاری کی ایک طویل اور شاندار تاریخ موجود ہے۔\n"
+            "اردو ادب میں نثر نگاری کی ایک طویل اور شاندار تاریخ موجود ہے۔\n"
+            "مزید خبریں پڑھیں اور سبسکرائب کریں\n"
+            "All rights reserved privacy policy\n"
+            "اس مقالے میں ہم کلاسیکی اردو شاعری کے اہم اسالیب کا جائزہ لیں گے۔"
+        )
+        cleaned, stripped = clean_paragraphs_v3(raw)
+        self.assertEqual(stripped, 3)
+        self.assertEqual(cleaned.count("شاندار تاریخ موجود ہے"), 1)
+        self.assertNotIn("privacy policy", cleaned)
+
+    def test_benchmark_decontaminator_catches_13gram_overlap(self) -> None:
+        eval_text = (
+            "پاکستان اور جنوبی ایشیا کی تاریخ میں تعلیمی اداروں اور کتب خانوں نے علم و دانش کے فروغ میں اہم کردار ادا کیا ہے۔"
+        )
+        clean_text = (
+            "سمندری حیات کے تحفظ کے لیے عالمی سطح پر نئے قوانین اور ماحولیاتی منصوبے ترتیب دیے جا رہے ہیں۔"
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            hpath = Path(tmpdir) / "eval-13grams.json"
+            dec = BenchmarkDecontaminator(ngram_size=13)
+            dec.add_texts([eval_text], source_label="eval")
+            dec.save_hashes(hpath)
+
+            reloaded = BenchmarkDecontaminator.load_hashes(hpath)
+            self.assertTrue(reloaded.is_contaminated(eval_text))
+            self.assertFalse(reloaded.is_contaminated(clean_text))
+            audit = reloaded.audit_texts([eval_text, clean_text])
+            self.assertEqual(audit["contaminated_count"], 1)
+
+    def test_domain_classifier_and_urdu_edu_scorer(self) -> None:
+        lit = "اس غزل کے ہر شعر میں شاعر نے استعارہ اور مصرع کی خوبصورتی کو کلاسیکی ادب کے مطابق برتا ہے۔"
+        stem = "سائنسی تحقیق اور ریاضی کی مساوات جدید کمپیوٹر ٹیکنالوجی اور طبیعیات میں بنیادی حیثیت رکھتی ہیں۔"
+        self.assertEqual(classify_urdu_domain(lit), "literature")
+        self.assertEqual(classify_urdu_domain(stem), "education_stem")
+
+        rich_doc = (
+            "سائنسی طریقہ کار میں مشاہدہ، تجربہ اور منطقی تجزیہ بنیادی حیثیت رکھتے ہیں۔ "
+            "جب محققین کسی قدرتی مظہر کا مطالعہ کرتے ہیں تو وہ سب سے پہلے مستند اعداد و شمار جمع کرتے ہیں "
+            "اور پھر تجربہ گاہ میں ان کی تصدیق کرتے ہیں۔ جدید دور میں کمپیوٹر اور ریاضی نے اس عمل کو مزید تیز کر دیا ہے۔ "
+            "طلبہ اور اساتذہ کے لیے ضروری ہے کہ وہ سائنسی اصولوں کو روزمرہ زندگی کے مسائل حل کرنے کے لیے استعمال کریں۔"
+        )
+        score = score_urdu_edu(rich_doc, script_purity=0.99, urdu_marker_hits=10)
+        self.assertGreaterEqual(score, 4)
+
+    def test_compute_repeat_ratios_flags_loops(self) -> None:
+        loop_text = "\n".join(["یہ ایک بار بار دہرائی جانے والی سطر ہے۔"] * 6)
+        ng_rep, ln_rep = compute_repeat_ratios(loop_text)
+        self.assertGreater(ng_rep, 0.5)
+        self.assertGreater(ln_rep, 0.5)
+
+    def test_webstream_checkpoint_resume_avoids_duplicates(self) -> None:
+        items = [
+            {
+                "text": (
+                    "لاہور اور کراچی کی ادبی محفلوں میں کلاسیکی شاعری، افسانہ نگاری اور اردو نثر پر "
+                    "تفصیلی گفتگو ہوتی رہتی ہے اور نئے لکھنے والوں کی حوصلہ افزائی کی جاتی ہے کہ وہ معیاری ادب تخلیق کریں۔ "
+                    "اس کے ساتھ ساتھ جامعات میں لسانیات اور تنقید پر تحقیقی مقالات بھی شائع کیے جاتے ہیں۔"
+                )
+            },
+            {
+                "text": (
+                    "پاکستان کے شمالی علاقہ جات میں برف پوش پہاڑ، سرسبز وادیاں اور شفاف جھیلیں سیاحوں کی "
+                    "توجہ کا مرکز ہیں جہاں ہر سال لاکھوں لوگ قدرتی حسن دیکھنے آتے ہیں۔ "
+                    "ان علاقوں کی مقامی ثقافت، مہمان نوازی اور تاریخی مقامات دنیا بھر میں مشہور ہیں۔"
+                )
+            },
+        ]
+        from unittest.mock import patch
+        import webstream
+
+        with tempfile.TemporaryDirectory() as tmpdir, patch.object(
+            webstream, "write_and_maybe_upload_shard", return_value=Path(tmpdir) / "s.parquet"
+        ):
+            tmp = Path(tmpdir)
+            out_dir = tmp / "shards"
+            ckpt_dir = tmp / "ckpts"
+            _, s1 = curate_tier3_stream(
+                raw_items=items,
+                output_dir=out_dir,
+                source_name="fineweb2",
+                max_docs=1,
+                shard_size=1,
+                checkpoint_dir=ckpt_dir,
+            )
+            self.assertEqual(s1.shards_written, 1)
+            self.assertTrue((ckpt_dir / "fineweb2-checkpoint.json").exists())
+
+            _, s2 = curate_tier3_stream(
+                raw_items=items,
+                output_dir=out_dir,
+                source_name="fineweb2",
+                max_docs=1,
+                shard_size=1,
+                checkpoint_dir=ckpt_dir,
+                resume=True,
+            )
+            self.assertEqual(s2.skipped_docs, 1)
+            self.assertEqual(s2.next_start_shard, 2)
+
+    def test_publisher_v3_renders_all_splits_and_purity_audit(self) -> None:
+        stats = {
+            "has_gold_split": True,
+            "gold_docs": 1000000,
+            "has_instruct_split": True,
+            "instruct_docs": 150000,
+            "has_parallel_split": True,
+            "parallel_docs": 500000,
+            "has_eval_split": True,
+            "eval_docs": 5000,
+            "tiers": {
+                "heritage": {"docs": 25000, "words": 7000000, "chars": 30000000, "permissive_docs": 25000, "mean_script_purity": 0.999},
+            },
+            "totals": {"docs": 25000, "words": 7000000, "chars": 30000000, "permissive_docs": 25000, "mean_script_purity": 0.999},
+            "quality_distribution": {"5": 25000},
+        }
+        purity_audit = {
+            "docs_audited": 10000,
+            "mean_script_purity": 0.9935,
+            "broken_utf8_docs": 0,
+            "unmasked_pii_hits": 0,
+            "near_duplicate_rate_pct": 0.42,
+            "repetitive_boilerplate_rate_pct": 0.15,
+            "benchmark_contamination_hits": 0,
+        }
+        card = render_dataset_card(stats, purity_audit=purity_audit)
+        self.assertIn("config_name: instruct", card)
+        self.assertIn("config_name: parallel", card)
+        self.assertIn("config_name: eval", card)
+        self.assertIn("7-Gate Purity & Decontamination Audit", card)
+        self.assertIn("Asadbuilds/Bayaan-4B", card)
 
 
 if __name__ == "__main__":
