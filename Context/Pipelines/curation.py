@@ -165,7 +165,7 @@ WIKI_PIPED_LINK_RE = re.compile(r"\[\[[^|\]]+\|([^\]]+)\]\]")
 WIKI_PLAIN_LINK_RE = re.compile(r"\[\[([^\]]+)\]\]")
 WIKI_HEADING_RE = re.compile(r"^=+\s*(.*?)\s*=+$", re.MULTILINE)
 WIKI_REDIRECT_RE = re.compile(r"^\s*#(?:redirect|رجوع_مکرر)\b", re.IGNORECASE)
-USER_AGENT = "GanjinaUrdu/2.5 (+https://github.com/AsadFSD/Ganjina)"
+USER_AGENT = "GanjinaUrdu/3.0 (+https://github.com/AsadFSD/Ganjina)"
 PERMISSIVE_HF_LICENSES = frozenset(
     {
         "cc0-1.0",

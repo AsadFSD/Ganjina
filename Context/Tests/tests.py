@@ -434,7 +434,7 @@ class TestGanjinaV2Suite(unittest.TestCase):
         hplt_records, hplt_summary = curate_tier3_stream(
             raw_items=[{"text": doc_seeded}, {"text": doc_basic}],
             output_dir=PIPELINES_DIR,
-            source_name="hplt2",
+            source_name="hplt3",
             initial_seen_hashes={seeded_hash},
             dry_run=True,
         )

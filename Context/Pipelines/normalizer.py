@@ -505,7 +505,7 @@ def build_ganjina_record(
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Audit sample Urdu documents using Ganjina Standard v2.0."
+        description="Audit sample Urdu documents using Ganjina Standard v3.0."
     )
     parser.add_argument(
         "--audit-file",

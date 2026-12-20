@@ -34,7 +34,6 @@ SOURCE_METADATA: dict[str, tuple[str, bool]] = {
     "fineweb2": ("ODC-By-1.0", True),
     "fineweb2-urd": ("ODC-By-1.0", True),
     "madlad400": ("ODC-By-1.0", True),
-    "hplt2": ("CC0-1.0", True),
     "hplt3": ("CC0-1.0", True),
     "sangraha": ("CC0-1.0", True),
     "culturax": ("CulturaX-Research", False),
@@ -44,7 +43,6 @@ SHARD_PREFIXES: dict[str, str] = {
     "fineweb2": "fineweb2_urd",
     "fineweb2-urd": "fineweb2_urd",
     "madlad400": "madlad400_ur",
-    "hplt2": "hplt2_urd",
     "hplt3": "hplt3_urd",
     "sangraha": "sangraha_ur",
     "culturax": "culturax_ur",
@@ -300,8 +298,6 @@ def iter_upstream_stream(source: str) -> Iterator[dict[str, Any]]:
 
         data_files = [f"hf://datasets/allenai/MADLAD-400/{p}" for p in clean_paths]
         ds = load_dataset("json", data_files=data_files, split="train", streaming=True)
-    elif source == "hplt2":
-        ds = load_dataset("HPLT/HPLT2.0_cleaned", "urd_Arab", split="train", streaming=True)
     elif source == "hplt3":
         ds = load_dataset("HPLT/HPLT3.0", "urd_Arab", split="train", streaming=True)
     elif source == "sangraha":
@@ -567,7 +563,7 @@ def main() -> None:
     )
     parser.add_argument(
         "--source",
-        choices=("fineweb2", "madlad400", "hplt2", "hplt3", "sangraha", "culturax"),
+        choices=("fineweb2", "madlad400", "hplt3", "sangraha", "culturax"),
         default="fineweb2",
         help="Upstream Tier 3 Urdu web corpus.",
     )

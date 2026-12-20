@@ -116,7 +116,7 @@ def compare_tokenizers(texts: list[str], tokenizer_ids: list[str]) -> list[dict[
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Benchmark Ganjina v2.0 normalization & tokenizer fertility on FineWeb-2 Urdu."
+        description="Benchmark Ganjina v3.0 normalization & tokenizer fertility on FineWeb-2 Urdu."
     )
     parser.add_argument("--max-docs", type=int, default=2000)
     parser.add_argument("--tokenizer", default="Qwen/Qwen2.5-0.5B")
