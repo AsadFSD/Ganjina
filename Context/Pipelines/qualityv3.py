@@ -124,6 +124,14 @@ def _tokenize_canonical_words(text: str) -> list[str]:
     return [tok for tok in re.split(r"\s+", clean) if tok]
 
 
+MERSENNE_PRIME = (1 << 31) - 1
+
+try:
+    import numpy as _np
+except ImportError:
+    _np = None
+
+
 class MinHashLSHIndex:
     def __init__(
         self,
@@ -139,6 +147,15 @@ class MinHashLSHIndex:
         self.shingle_size = shingle_size
         self.buckets: list[dict[int, list[int]]] = [{} for _ in range(bands)]
         self.doc_count = 0
+        rng = random.Random(1337)
+        self._a = [rng.randrange(1, MERSENNE_PRIME) | 1 for _ in range(num_perm)]
+        self._b = [rng.randrange(0, MERSENNE_PRIME) for _ in range(num_perm)]
+        if _np is not None:
+            self._a_np = _np.array(self._a, dtype=_np.uint64)
+            self._b_np = _np.array(self._b, dtype=_np.uint64)
+        else:
+            self._a_np = None
+            self._b_np = None
 
     def compute_signature(self, text: str) -> list[int]:
         words = _tokenize_canonical_words(text)
@@ -149,11 +166,15 @@ class MinHashLSHIndex:
                 " ".join(words[i : i + self.shingle_size])
                 for i in range(len(words) - self.shingle_size + 1)
             }
-        sig: list[int] = []
-        for perm_idx in range(self.num_perm):
-            min_val = min(_stable_hash64(sh, seed=perm_idx + 17) for sh in shingles)
-            sig.append(min_val)
-        return sig
+        base_hashes = [_stable_hash64(sh, seed=17) % MERSENNE_PRIME for sh in shingles]
+        if self._a_np is not None and _np is not None:
+            arr = _np.array(base_hashes, dtype=_np.uint64)[:, None]
+            vals = (arr * self._a_np[None, :] + self._b_np[None, :]) % MERSENNE_PRIME
+            return [int(x) for x in vals.min(axis=0).tolist()]
+        return [
+            min((a * h + b) % MERSENNE_PRIME for h in base_hashes)
+            for a, b in zip(self._a, self._b)
+        ]
 
     def _band_keys(self, sig: list[int]) -> list[int]:
         keys: list[int] = []
