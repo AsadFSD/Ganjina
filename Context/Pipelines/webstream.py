@@ -557,6 +557,21 @@ def curate_tier3_stream(
     return dry_run_records, summary
 
 
+def detect_next_hub_shard(repo_id: str, hub_subfolder: str, shard_prefix: str) -> int:
+    from huggingface_hub import HfApi
+
+    token = os.environ.get("HF_TOKEN")
+    api = HfApi(token=token)
+    files = api.list_repo_files(repo_id=repo_id, repo_type="dataset")
+    pat = re.compile(rf"^{re.escape(hub_subfolder)}/{re.escape(shard_prefix)}-(\d+)\.parquet$")
+    max_idx = -1
+    for f in files:
+        m = pat.match(f)
+        if m:
+            max_idx = max(max_idx, int(m.group(1)))
+    return max_idx + 1
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Curate Ganjina Tier 3 (Refined Open Web) with heuristic or GPU scoring."
@@ -601,11 +616,17 @@ def main() -> None:
     args = parser.parse_args()
 
     initial_hashes: set[str] | None = None
+    start_shard = args.start_shard
     if args.seed_dedup_from_hub:
         initial_hashes = load_hub_dedup_hashes(args.repo_id)
+        if start_shard == 0:
+            hub_sub = "data/gold" if args.gold_only else "data/tier3_web_refined"
+            shard_prefix = SHARD_PREFIXES.get(args.source, args.source)
+            start_shard = detect_next_hub_shard(args.repo_id, hub_sub, shard_prefix)
+            print(f"Auto-detected next free Hub shard for {shard_prefix}: {start_shard}")
 
     max_docs = None if args.max_docs <= 0 else args.max_docs
-    print(f"Streaming {args.source} (skip={args.skip_docs}, start_shard={args.start_shard}, scorer={args.scorer}, gold={args.gold_only})...")
+    print(f"Streaming {args.source} (skip={args.skip_docs}, start_shard={start_shard}, scorer={args.scorer}, gold={args.gold_only})...")
     _, summary = curate_tier3_stream(
         raw_items=iter_upstream_stream(args.source),
         output_dir=args.output_dir,
@@ -613,7 +634,7 @@ def main() -> None:
         min_quality=args.min_quality,
         max_docs=max_docs,
         skip_docs=args.skip_docs,
-        start_shard=args.start_shard,
+        start_shard=start_shard,
         shard_size=args.shard_size,
         scorer_mode=args.scorer,
         dry_run=args.dry_run,
