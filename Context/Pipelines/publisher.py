@@ -406,6 +406,34 @@ A cleaned, deduplicated Nastaliq Urdu (`urd_Arab`) text dataset organized into t
 
 ---
 
+## What is Ganjina-Urdu? (In Simple Terms)
+
+**Ganjina** (meaning "Treasure House") is a giant, carefully cleaned digital library of **3.75 million+ Urdu documents** (over **2 billion words**).
+
+- **What is inside:** Classical Urdu books and poetry, Urdu Wikipedia and textbooks, clean Urdu news and web articles, Urdu question-and-answer pairs, and half a million English-Urdu translation pairs.
+- **Why it matters:** Raw Urdu text on the internet is often messy. It mixes up Arabic and Persian letters, repeats the same text over and over, or accidentally leaks personal phone numbers, emails, and CNIC numbers. Ganjina fixes all of that automatically so AI models can learn clear, natural Urdu.
+- **Who it is for:** AI builders, university researchers, students, and anyone working to keep the Urdu language thriving in the digital age.
+
+---
+
+## Version Comparison (v1.0 vs v2.5 vs v3.0)
+
+| Feature | v1.0 (Initial Seed) | v2.5 (Multi-Tier Release) | v3.0 (Current Standard) |
+| :--- | :--- | :--- | :--- |
+| **Pretrain Documents** | ~100,000 | 1,672,598 | **3,747,598** |
+| **Total Words** | ~45M | 894,537,305 | **2,044,378,027 (2.04B)** |
+| **Total Characters** | ~210M | 4,253,321,097 | **9,704,665,739 (9.70B)** |
+| **Permissive License Share** | ~85% | 93.38% | **97.0% (3,636,805 docs)** |
+| **Gold High-Quality Subset** | None | 250,000 docs | **1,000,000 docs** |
+| **Instruction / Chat Split** | None | None | **150,000 Urdu pairs** |
+| **English-Urdu Parallel Split** | None | None | **500,000 pairs** |
+| **Held-Out Eval Benchmark** | None | None | **5,000 decontaminated docs** |
+| **Deduplication** | Exact hash | Exact + Prefix | **Exact + Prefix + Cross-Source MinHash LSH (0.04% near-dup)** |
+| **Safety & Verification** | PII masking | PII + GPU scoring + 32k Tokenizer | **7-Gate Purity Audit (0 broken UTF-8, 0 unmasked PII) + 13-gram Decontamination** |
+| **Proven Models** | None | None | **Bayaan-4B & Bayaan-3B** |
+
+---
+
 ## Dataset Summary
 
 | Tier | Documents | Words | Characters | Permissive Docs (`is_permissive=true`) | Mean Script Purity |
