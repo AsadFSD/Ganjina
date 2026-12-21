@@ -226,8 +226,25 @@ def build_instruct_split(
     shard_idx = int(ckpt["shards_written"])
 
     sources = [
-        ("CohereForAI/aya_dataset", None, "train", "Apache-2.0", True, "aya_dataset"),
-        ("MBZUAI/Bactrian-X", "ur", "train", "CC-BY-4.0", True, "bactrian_x_ur"),
+        ("CohereForAI/aya_dataset", None, None, "train", "Apache-2.0", True, "aya_dataset"),
+        (
+            "json",
+            None,
+            "hf://datasets/MBZUAI/Bactrian-X/data/ur.json.gz",
+            "train",
+            "CC-BY-4.0",
+            True,
+            "bactrian_x_ur",
+        ),
+        (
+            "CohereLabs/aya_collection_language_split",
+            "urdu",
+            None,
+            "train",
+            "Apache-2.0",
+            True,
+            "aya_collection_ur",
+        ),
     ]
 
     seen_hashes: set[str] = set()
@@ -259,13 +276,19 @@ def build_instruct_split(
                 },
             )
 
-    for ds_id, cfg, split_name, lic, perm, src_label in sources:
+    for ds_id, cfg, data_files, split_name, lic, perm, src_label in sources:
         try:
-            ds = (
-                load_dataset(ds_id, cfg, split=split_name, streaming=True)
-                if cfg
-                else load_dataset(ds_id, split=split_name, streaming=True)
-            )
+            if data_files:
+                ds = load_dataset(
+                    ds_id,
+                    data_files=data_files,
+                    split=split_name,
+                    streaming=True,
+                )
+            elif cfg:
+                ds = load_dataset(ds_id, cfg, split=split_name, streaming=True)
+            else:
+                ds = load_dataset(ds_id, split=split_name, streaming=True)
         except Exception as exc:
             print(f"Skipping {ds_id}: {exc}")
             continue
@@ -281,6 +304,9 @@ def build_instruct_split(
                 lang = str(row.get("language_code", row.get("language", ""))).lower()
                 if "urd" not in lang and lang != "ur":
                     continue
+                raw_prompt = str(row.get("inputs", "") or "")
+                raw_resp = str(row.get("targets", "") or "")
+            elif src_label == "aya_collection_ur":
                 raw_prompt = str(row.get("inputs", "") or "")
                 raw_resp = str(row.get("targets", "") or "")
             else:
