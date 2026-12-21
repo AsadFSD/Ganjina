@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import sys
 from typing import Any, Iterable, Iterator
+import urllib.request
 
 PIPELINES_DIR = Path(__file__).resolve().parent
 if str(PIPELINES_DIR) not in sys.path:
@@ -299,7 +300,49 @@ def iter_upstream_stream(source: str) -> Iterator[dict[str, Any]]:
         data_files = [f"hf://datasets/allenai/MADLAD-400/{p}" for p in clean_paths]
         ds = load_dataset("json", data_files=data_files, split="train", streaming=True)
     elif source == "hplt3":
-        ds = load_dataset("HPLT/HPLT3.0", "urd_Arab", split="train", streaming=True)
+        map_urls = (
+            "https://data.hplt-project.org/three/sorted/urd_Arab.map",
+            "https://data.hplt-project.org/three/deduplicated/urd_Arab.map",
+            "https://data.hplt-project.org/three/cleaned/urd_Arab.map",
+        )
+        source_urls: list[str] = []
+        for map_url in map_urls:
+            try:
+                req = urllib.request.Request(
+                    map_url,
+                    headers={"User-Agent": "GanjinaUrdu/3.0"},
+                )
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    lines = [
+                        line.strip()
+                        for line in resp.read().decode("utf-8", errors="ignore").splitlines()
+                        if line.strip().startswith("http")
+                    ]
+                if lines:
+                    source_urls = lines
+                    break
+            except Exception:
+                continue
+        if not source_urls:
+            raise RuntimeError("Could not load HPLT 3.0 urd_Arab shard map.")
+        for shard_url in source_urls:
+            try:
+                ds_part = load_dataset(
+                    "json",
+                    data_files=shard_url,
+                    split="train",
+                    streaming=True,
+                )
+                for row in ds_part:
+                    item = dict(row)
+                    if not item.get("text"):
+                        item["text"] = item.get("f", "")
+                    if not item.get("url"):
+                        item["url"] = item.get("u", "")
+                    yield item
+            except Exception:
+                continue
+        return
     elif source == "sangraha":
         for cfg in ("verified", "unverified"):
             try:
