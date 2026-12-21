@@ -464,7 +464,14 @@ def run_purity_audit(
     token = os.environ.get("HF_TOKEN")
     api = HfApi(token=token)
     files = api.list_repo_files(repo_id=repo_id, repo_type="dataset")
-    parquet_files = sorted(f for f in files if f.startswith("data/") and f.endswith(".parquet"))
+    audit_prefixes = (
+        "data/tier1_heritage/",
+        "data/tier2_knowledge/",
+        "data/tier3_web_refined/",
+    )
+    parquet_files = sorted(
+        f for f in files if f.startswith(audit_prefixes) and f.endswith(".parquet")
+    )
 
     decontaminator = (
         BenchmarkDecontaminator.load_hashes(eval_hashes_path)
