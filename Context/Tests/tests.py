@@ -919,6 +919,88 @@ class TestGanjinaV3Suite(unittest.TestCase):
         self.assertIn("7-Gate Purity & Decontamination Audit", card)
         self.assertIn("Asadbuilds/Bayaan-4B", card)
 
+    def test_upgraded_ocr_and_non_urdu_detectors(self) -> None:
+        from normalizer import is_ocr_garbled
+
+        reversed_ocr = (
+            "ئل روف ذ رس نین ےتا ےنا را کیا خذتکا انا ریس لام ضا شض ےکی "
+            "سےا ھا الام و لیوات تراانھ سے ضا بنا نین سےاٹھا ےہ ںیم ےک ےس"
+        )
+        self.assertTrue(is_ocr_garbled(reversed_ocr))
+
+        fragmented_archive = (
+            "ںہ ی ٹ ا مب کا ضرع ط وہ انس ریم ی وت ویر رر بچہ رہ ائمیس امام "
+            "مس نس سا ا سج رودص ہد سور وا مو نف ہ ہی مر سر مہرد رادروز دن پر چ ا سے"
+        )
+        self.assertTrue(is_ocr_garbled(fragmented_archive))
+
+        uyghur_text = (
+            "بیرینچیدین، ئۆتمۈشتیکی بارلیق کیشیلہرگہ چین کۆڭلیمیزدین رہھمہت ئېیتیمیز "
+            "ۋاقیت ئۇچیدۇ کۆزنی یۇمۇپ ئاچقۇچہ ئۆتۈپ کہتتی ھازیر مارت جۇڭگودا ئیشلہپچیقارغۇچیلار "
+            "بارلیق خەلقئارالیق تەشكىلاتلار بىلەن ھەمكارلىق ئورنىتىش ئۈچۈن تىرىشىۋاتىمىز"
+        )
+        uyghur_res = analyze_document(uyghur_text, tier="web_refined", min_chars=50)
+        self.assertFalse(uyghur_res.passed)
+
+        shahmukhi_text = (
+            "سلطنت عثمانیہ اک سلطنت سی جہنوں ترک قبیلیاں نے عثمان دی آگوی وچ اتلے لیندے "
+            "اناطولیہ وچ مڈھ رکھیا محمد فاتح نے قسطنطنیہ فتح کیتا تے ایہہ دنیا دی وڈی طاقت بن گئی "
+            "بعد وچ یورپ افریقہ تے ایشیا دے کئی حصے اس سلطنت وچ شامل ہو گئے سن"
+        )
+        shahmukhi_res = analyze_document(shahmukhi_text, tier="web_refined", min_chars=50)
+        self.assertFalse(shahmukhi_res.passed)
+        self.assertIn("non_urdu_language_suspected", shahmukhi_res.rejection_reasons)
+
+    def test_scrub_parquet_file_removes_garble_and_unescapes_newlines(self) -> None:
+        try:
+            import pyarrow as pa
+            import pyarrow.parquet as pq
+        except ImportError:
+            self.skipTest("pyarrow not installed")
+
+        from scrubv3 import scrub_parquet_file
+
+        clean_urdu = (
+            "اردو ادب اور لسانیات کی تاریخ میں انیسویں صدی کو ایک بنیادی سنگ میل کی حیثیت حاصل ہے۔\\n"
+            "اس عہد میں نثر نگاری نے سادگی، روانی اور فکری گہرائی اختیار کی جس سے علمی موضوعات کو "
+            "عام قاری تک پہنچانا ممکن ہوا۔"
+        )
+        reversed_ocr = (
+            "ئل روف ذ رس نین ےتا ےنا را کیا ےکی ےہ ںیم ےک ےس وک ےن "
+            "اور مزید کچھ الفاظ جو صرف ٹیسٹ کے لیے شامل کیے گئے ہیں"
+        )
+        uyghur_text = (
+            "بیرینچیدین، ئۆتمۈشتیکی بارلیق کیشیلہرگہ چین کۆڭلیمیزدین رہھمہت ئېیتیمیز "
+            "ۋاقیت ئۇچیدۇ کۆزنی یۇمۇپ ئاچقۇچہ ئۆتۈپ کہتتی ھازیر مارت جۇڭگودا ئیشلہپچیقارغۇچیلار "
+            "بارلیق خەلقئارالیق تەشكىلاتلار بىلەن ھەمكارلىق ئورنىتىش"
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            in_path = Path(tmpdir) / "in.parquet"
+            out_path = Path(tmpdir) / "out.parquet"
+            table = pa.Table.from_pylist(
+                [
+                    {"id": "1", "text": clean_urdu},
+                    {"id": "2", "text": reversed_ocr},
+                    {"id": "3", "text": uyghur_text},
+                ]
+            )
+            pq.write_table(table, in_path)
+            before, after, changed = scrub_parquet_file(
+                in_path,
+                out_path,
+                is_instruct=False,
+                unescape_newlines=True,
+            )
+            self.assertEqual(before, 3)
+            self.assertEqual(after, 1)
+            self.assertTrue(changed)
+            out_rows = pq.read_table(out_path).to_pylist()
+            self.assertEqual(len(out_rows), 1)
+            self.assertEqual(out_rows[0]["id"], "1")
+            self.assertNotIn("\\n", out_rows[0]["text"])
+            self.assertIn("\n", out_rows[0]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

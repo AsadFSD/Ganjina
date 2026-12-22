@@ -43,7 +43,7 @@ URDU_LETTERS = frozenset(
     "كيىهۀة"
 )
 
-REGIONAL_NON_URDU_LETTERS = frozenset("ټډړږښڼېۍځڅٻڀڄڇڌڍڏڎڳڱڻڙ")
+REGIONAL_NON_URDU_LETTERS = frozenset("ټډړږښڼېۍځڅٻڀڄڇڌڍڏڎڳڱڻڙۆۈۇۋڭ")
 
 URDU_MARKERS = frozenset(
     {
@@ -77,6 +77,54 @@ URDU_MARKERS = frozenset(
         "رہے",
         "جب",
         "تک",
+        "اس",
+        "ایک",
+        "جو",
+        "گا",
+        "گی",
+        "گے",
+        "ہوتا",
+        "ہوتی",
+        "ہوتے",
+        "کیا",
+        "اپنے",
+        "اپنی",
+        "اپنا",
+        "تو",
+        "ہی",
+        "بعد",
+        "پہلے",
+        "اب",
+        "اگر",
+        "لیکن",
+        "مگر",
+        "یا",
+        "ان",
+        "ہم",
+        "تم",
+        "آپ",
+        "کوئی",
+        "کچھ",
+        "سب",
+    }
+)
+
+REVERSED_URDU_WORDS = frozenset(
+    {
+        "ےہ",
+        "ںیم",
+        "روا",
+        "ےک",
+        "ےس",
+        "وک",
+        "ےن",
+        "ںیہن",
+        "ںیہ",
+        "اھت",
+        "یھت",
+        "ےھت",
+        "کئا",
+        "یہب",
     }
 )
 
@@ -112,6 +160,35 @@ ARABIC_PERSIAN_MARKERS = frozenset(
         "بسیار",
         "زیرا",
         "گفتند",
+    }
+)
+
+SHAHMUKHI_MARKERS = frozenset(
+    {
+        "وچ",
+        "سی",
+        "کیتا",
+        "کیتی",
+        "کیتے",
+        "ایہہ",
+        "اوہ",
+        "وڈی",
+        "وڈا",
+        "وڈے",
+        "مینوں",
+        "تینوں",
+        "تہاڈا",
+        "ساڈا",
+        "نال",
+        "ہوندا",
+        "ہوندی",
+        "ہوندے",
+        "جدوں",
+        "اوہدے",
+        "ایہدے",
+        "جہنوں",
+        "دے",
+        "تے",
     }
 )
 
@@ -275,15 +352,32 @@ def is_ocr_garbled(text: str) -> bool:
         return False
     if "\ufffd" in text:
         return True
-    words = text.split()
-    if len(words) < 20:
+    clean_words = [
+        DEDUP_STRIP_PUNCT_RE.sub("", strip_diacritics(w))
+        for w in text.split()
+    ]
+    clean_words = [w for w in clean_words if w]
+    if sum(1 for w in clean_words if w in REVERSED_URDU_WORDS) >= 3:
+        return True
+    n_words = len(clean_words)
+    if n_words < 20:
         return False
     single_letter_tokens = 0
-    for word in words:
-        bare = strip_diacritics(word)
-        if len(bare) == 1 and "\u0600" <= bare <= "\u06ff":
-            single_letter_tokens += 1
-    return (single_letter_tokens / len(words)) > 0.35
+    short_1_2 = 0
+    total_len = 0
+    for word in clean_words:
+        lw = len(word)
+        total_len += lw
+        if lw <= 2:
+            short_1_2 += 1
+            if lw == 1 and "\u0600" <= word <= "\u06ff":
+                single_letter_tokens += 1
+    mean_len = total_len / n_words
+    return (
+        (single_letter_tokens / n_words) > 0.18
+        or (n_words >= 30 and mean_len < 2.6)
+        or (n_words >= 30 and (short_1_2 / n_words) > 0.65)
+    )
 
 
 def chunk_classical_text(
@@ -385,6 +479,7 @@ def compute_metrics(text: str) -> dict[str, Any]:
     arabic_persian_marker_hits = sum(
         1 for tok in tokens if tok in ARABIC_PERSIAN_MARKERS
     )
+    shahmukhi_marker_hits = sum(1 for tok in tokens if tok in SHAHMUKHI_MARKERS)
 
     non_empty_lines = [line.strip() for line in text.split("\n") if line.strip()]
     if len(non_empty_lines) >= 3:
@@ -399,6 +494,7 @@ def compute_metrics(text: str) -> dict[str, Any]:
         "non_urdu_regional_ratio": round(non_urdu_regional_ratio, 4),
         "urdu_marker_hits": urdu_marker_hits,
         "arabic_persian_marker_hits": arabic_persian_marker_hits,
+        "shahmukhi_marker_hits": shahmukhi_marker_hits,
         "repeated_line_ratio": round(repeated_line_ratio, 4),
         "char_count": len(text),
         "word_count": len(text.split()),
@@ -444,10 +540,19 @@ def analyze_document(
     if is_ocr_garbled(normalized):
         reasons.append("ocr_garble_detected")
     if (
-        metrics["word_count"] >= 20 and metrics["urdu_marker_hits"] == 0
-    ) or (
-        metrics["arabic_persian_marker_hits"] >= 3
-        and metrics["arabic_persian_marker_hits"] > metrics["urdu_marker_hits"] * 2
+        (metrics["word_count"] >= 20 and metrics["urdu_marker_hits"] == 0)
+        or (
+            metrics["word_count"] >= 30
+            and (metrics["urdu_marker_hits"] / metrics["word_count"]) < 0.08
+        )
+        or (
+            metrics["arabic_persian_marker_hits"] >= 3
+            and metrics["arabic_persian_marker_hits"] > metrics["urdu_marker_hits"] * 2
+        )
+        or (
+            metrics["shahmukhi_marker_hits"] >= 3
+            and metrics["shahmukhi_marker_hits"] >= metrics["urdu_marker_hits"]
+        )
     ):
         reasons.append("non_urdu_language_suspected")
 

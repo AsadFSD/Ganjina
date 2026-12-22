@@ -23,6 +23,7 @@ from normalizer import (
     IPV4_RE,
     PK_PHONE_RE,
     URDU_LETTERS,
+    is_ocr_garbled,
     strip_diacritics,
 )
 
@@ -486,6 +487,7 @@ def run_purity_audit(
 
     total_checked = 0
     broken_utf8 = 0
+    ocr_garbled_docs = 0
     unmasked_pii = 0
     near_dups = 0
     repetitive_docs = 0
@@ -517,6 +519,8 @@ def run_purity_audit(
 
                 if "\ufffd" in text:
                     broken_utf8 += 1
+                if is_ocr_garbled(text):
+                    ocr_garbled_docs += 1
                 unmasked_pii += scan_unmasked_pii(text)
                 if lsh.check_and_add(text):
                     near_dups += 1
@@ -541,6 +545,7 @@ def run_purity_audit(
         "docs_audited": total_checked,
         "mean_script_purity": round(purity_sum / max(total_checked, 1), 4),
         "broken_utf8_docs": broken_utf8,
+        "ocr_garble_rate_pct": round((ocr_garbled_docs / max(total_checked, 1)) * 100.0, 2),
         "unmasked_pii_hits": unmasked_pii,
         "near_duplicate_rate_pct": round((near_dups / max(total_checked, 1)) * 100.0, 2),
         "repetitive_boilerplate_rate_pct": round((repetitive_docs / max(total_checked, 1)) * 100.0, 2),
@@ -548,6 +553,7 @@ def run_purity_audit(
         "domain_distribution": dict(domain_counts),
         "gates_passed": (
             broken_utf8 == 0
+            and ocr_garbled_docs == 0
             and unmasked_pii == 0
             and contaminated == 0
             and (purity_sum / max(total_checked, 1)) >= 0.98
