@@ -401,25 +401,15 @@ configs:
 
 # Ganjina-Urdu
 
-A cleaned, deduplicated Nastaliq Urdu (`urd_Arab`) text dataset organized into three tiers for LLM training and language preservation.
+Ganjina-Urdu is a cleaned collection of over 3.71 million Urdu documents (more than 2 billion words) gathered from classical books, poetry, Wikipedia, news, web articles, question-answer pairs, and English-Urdu translations. Because raw Urdu text online is often full of mixed Arabic/Persian characters, duplicate pages, OCR garble, and leaked phone numbers or emails, the pipeline normalizes the script and strips out noise automatically. It is built for researchers, students, and developers training Urdu language models or working on Urdu NLP.
 
 - **Code and pipelines:** https://github.com/AsadFSD/Ganjina{doi_bullet}
 
 ---
 
-## What is Ganjina-Urdu? (In Simple Terms)
+## Version Comparison
 
-**Ganjina** (meaning "Treasure House") is a giant, carefully cleaned digital library of **3.71 million+ Urdu documents** (over **2 billion words**).
-
-- **What is inside:** Classical Urdu books and poetry, Urdu Wikipedia and textbooks, clean Urdu news and web articles, Urdu question-and-answer pairs, and half a million English-Urdu translation pairs.
-- **Why it matters:** Raw Urdu text on the internet is often messy. It mixes up Arabic and Persian letters, repeats the same text over and over, or accidentally leaks personal phone numbers, emails, and CNIC numbers. Ganjina fixes all of that automatically so AI models can learn clear, natural Urdu.
-- **Who it is for:** AI builders, university researchers, students, and anyone working to keep the Urdu language thriving in the digital age.
-
----
-
-## Version Comparison (v1.0 vs v2.5 vs v3.0)
-
-| Feature | v1.0 (Initial Seed) | v2.5 (Multi-Tier Release) | v3.0 (Current Standard) |
+| Feature | v1.0 | v2.5 | v3.0 |
 | :--- | :--- | :--- | :--- |
 | **Pretrain Documents** | ~100,000 | 1,672,598 | **3,716,866** |
 | **Total Words** | ~45M | 894,537,305 | **2,017,471,808 (2.02B)** |
