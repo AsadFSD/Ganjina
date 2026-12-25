@@ -4,14 +4,14 @@
 
 - **GitHub Repository:** https://github.com/AsadFSD/Ganjina
 - **Hugging Face Dataset:** https://huggingface.co/datasets/Asadbuilds/GanjinaUrdu
-- **Live Corpus Size:** `3,747,598` pretrain documents / `2,044,378,027` words (`2.04B`) / `9,704,665,739` characters (`9.70B`) (`97.0%` permissive, `0.9882` mean script purity), plus `1,000,000` `gold`, `500,000` `parallel`, `150,000` `instruct`, and `5,000` `eval` splits
+- **Live Corpus Size:** `3,716,866` pretrain documents / `2,017,471,808` words (`2.02B`) / `9,576,854,372` characters (`9.58B`) (`97.05%` permissive, `0.9883` mean script purity), plus `1,000,000` `gold`, `500,000` `parallel`, `148,232` `instruct`, and `5,000` `eval` splits
 - **Pipeline Version:** `3.0.0`
 
 ---
 
 ## In Simple Terms (For Non-Technical Readers)
 
-**Ganjina** (meaning "Treasure House") is a giant, carefully cleaned digital library of **over 3.75 million Urdu documents** and **2 billion+ words**.
+**Ganjina** (meaning "Treasure House") is a giant, carefully cleaned digital library of **over 3.71 million Urdu documents** and **2 billion+ words**.
 
 - **What is inside:** Classical Urdu books and poetry, Urdu Wikipedia and textbooks, clean Urdu news and web articles, Urdu question-and-answer pairs, and half a million English-Urdu translation pairs.
 - **Why it matters:** Raw Urdu text on the internet is often messy. It mixes up Arabic and Persian letters, repeats the same text over and over, or accidentally leaks personal phone numbers, emails, and CNIC numbers. Ganjina fixes all of that automatically so AI models can learn clear, natural Urdu.
@@ -23,16 +23,16 @@
 
 | Feature | v1.0 (Initial Seed) | v2.5 (Multi-Tier Release) | v3.0 (Current Standard) |
 | :--- | :--- | :--- | :--- |
-| **Pretrain Documents** | ~100,000 | 1,672,598 | **3,747,598** |
-| **Total Words** | ~45M | 894,537,305 | **2,044,378,027 (2.04B)** |
-| **Total Characters** | ~210M | 4,253,321,097 | **9,704,665,739 (9.70B)** |
-| **Permissive License Share** | ~85% | 93.38% | **97.0% (3,636,805 docs)** |
+| **Pretrain Documents** | ~100,000 | 1,672,598 | **3,716,866** |
+| **Total Words** | ~45M | 894,537,305 | **2,017,471,808 (2.02B)** |
+| **Total Characters** | ~210M | 4,253,321,097 | **9,576,854,372 (9.58B)** |
+| **Permissive License Share** | ~85% | 93.38% | **97.05% (3,607,212 docs)** |
 | **Gold High-Quality Subset** | None | 250,000 docs | **1,000,000 docs** |
-| **Instruction / Chat Split** | None | None | **150,000 Urdu pairs** |
+| **Instruction / Chat Split** | None | None | **148,232 Urdu pairs** |
 | **English-Urdu Parallel Split** | None | None | **500,000 pairs** |
 | **Held-Out Eval Benchmark** | None | None | **5,000 decontaminated docs** |
 | **Deduplication** | Exact hash | Exact + Prefix | **Exact + Prefix + Cross-Source MinHash LSH (0.04% near-dup)** |
-| **Safety & Verification** | PII masking | PII + GPU scoring + 32k Tokenizer | **7-Gate Purity Audit (0 broken UTF-8, 0 unmasked PII) + 13-gram Decontamination** |
+| **Safety & Verification** | PII masking | PII + GPU scoring + 32k Tokenizer | **7-Gate Purity Audit (0 broken UTF-8, 0.00% OCR garble, 0 unmasked PII) + 13-gram Decontamination** |
 | **Proven Models** | None | None | **Bayaan-4B & Bayaan-3B** |
 
 ---
@@ -41,13 +41,13 @@
 
 | Config Name | Rows / Docs | Scope and Purpose |
 | :--- | ---: | :--- |
-| `default` (`train`) | **3,747,598** | Full 3-tier pretraining corpus (`heritage` + `knowledge` + `web_refined`), totaling `2,044,378,027` words and `9,704,665,739` characters (`97.0%` permissive). |
-| `heritage` (Tier 1) | 24,649 | Classical Urdu literature, Wikisource books, pre-1950 Archive.org prose, classical poetry, and CC0 idioms/proverbs with original diacritics preserved. |
-| `knowledge` (Tier 2) | 88,785 | Cleaned Urdu Wikipedia articles and Urdu Wikibooks chapters with bot-stubs, citations, and wiki markup removed. |
-| `web_refined` (Tier 3) | 3,634,164 | Filtered, MinHash near-deduplicated, PII-redacted Urdu web documents from FineWeb-2, HPLT 2.0 & 3.0, Sangraha, and MADLAD-400 scored `0 to 5`. |
+| `default` (`train`) | **3,716,866** | Full 3-tier pretraining corpus (`heritage` + `knowledge` + `web_refined`), totaling `2,017,471,808` words and `9,576,854,372` characters (`97.05%` permissive). |
+| `heritage` (Tier 1) | 22,034 | Human-typed, zero-OCR classical Urdu literature, Wikisource books, classical poetry, and CC0 idioms/proverbs with original diacritics preserved. |
+| `knowledge` (Tier 2) | 87,676 | Cleaned Urdu Wikipedia articles and Urdu Wikibooks chapters with bot-stubs, citations, and wiki markup removed. |
+| `web_refined` (Tier 3) | 3,607,156 | Filtered, MinHash near-deduplicated, PII-redacted Urdu web documents from FineWeb-2, HPLT 2.0 & 3.0, Sangraha, and MADLAD-400 scored `0 to 5`. |
 | `gold` | **1,000,000** | Top-quality subset (`quality_score >= 4`, `script_purity >= 0.95`) ready for direct high-signal LLM pretraining. |
 | `parallel` | **500,000** | Decontaminated English-Urdu parallel sentence pairs for translation and bilingual alignment. |
-| `instruct` | **150,000** | Canonical Urdu instruction-response pairs for SFT and chat tuning. |
+| `instruct` | **148,232** | Canonical Urdu instruction-response pairs for SFT and chat tuning. |
 | `eval` (`test`) | **5,000** | 13-gram decontaminated held-out evaluation benchmark split. |
 
 ---
@@ -59,12 +59,13 @@
 | Gate / Metric | Measured Result |
 | :--- | ---: |
 | Audited Sample Size | **9,912** |
-| Mean Nastaliq Script Purity | **0.9878** |
+| Mean Nastaliq Script Purity | **0.9879** |
 | Broken UTF-8 Documents | **0** |
+| OCR Garble Rate | **0.00%** |
 | Unmasked PII Hits (`[EMAIL]`, `[PHONE]`, `[CNIC]`, `[IP]`) | **0** |
 | Cross-Source Near-Duplicate Rate | **0.04%** |
-| Repetitive Boilerplate Rate | **0.32%** |
-| Domain Balance | `news` (3,528), `web_general` (3,054), `encyclopedia` (1,293), `religion_culture` (628), `dialogue` (612), `education_stem` (434), `literature` (363) |
+| Repetitive Boilerplate Rate | **0.26%** |
+| Domain Balance | `news` (3,584), `web_general` (3,016), `encyclopedia` (1,281), `religion_culture` (646), `dialogue` (637), `education_stem` (415), `literature` (333) |
 
 ### Native Nastaliq Urdu BPE Tokenizer (`v3.0.0`)
 
@@ -112,7 +113,8 @@ Implemented in [normalizer.py](Context/Pipelines/normalizer.py) and [qualityv3.p
 - [normalizer.py](Context/Pipelines/normalizer.py): Text normalization, poetry cleanup (`clean_poetry_text`), purity filtering, OCR garble detection, PII redaction, and classical text chunking.
 - [qualityv3.py](Context/Pipelines/qualityv3.py): Vectorized MinHash LSH near-deduplication, paragraph boilerplate stripping, 13-gram benchmark decontamination, Urdu-Edu 0-to-5 scoring, domain tagging, and 7-gate purity auditing.
 - [splitsv3.py](Context/Pipelines/splitsv3.py): Resumable builders for `eval`, `instruct`, `parallel`, and `gold` (1M) splits with Google Drive checkpointing.
-- [curation.py](Context/Pipelines/curation.py): Tier 1 and Tier 2 curation from local JSON, plain-text book directories (`textdir`), Wikimedia `.xml.bz2` dumps (`urwikisource`, `urwikibooks`), Urdu poetry/ghazals/shers, pre-1950 public-domain Archive.org books (`archive`), and Wikipedia.
+- [scrubv3.py](Context/Pipelines/scrubv3.py): Resumable Hub scrubber removing reversed RTL OCR, fragmented OCR, and non-Urdu language leakage across existing shards.
+- [curation.py](Context/Pipelines/curation.py): Tier 1 and Tier 2 curation from local JSON, plain-text book directories (`textdir`), Wikimedia `.xml.bz2` dumps (`urwikisource`, `urwikibooks`), Urdu poetry/ghazals/shers, and Wikipedia.
 - [webstream.py](Context/Pipelines/webstream.py): Resumable streaming Tier 3 curation (`FineWeb-2`, `HPLT 3.0`, `Sangraha`, `MADLAD-400`, `CulturaX`), cross-source Hub deduplication, L4 GPU quality scoring, and auto-shard detection.
 - [benchmark.py](Context/Pipelines/benchmark.py): Measures normalization cleanup rates and compares LLM tokenizer fertility before and after normalization.
 - [tokenizer.py](Context/Pipelines/tokenizer.py): Trains a native `32,768`-vocab Byte-Level BPE Nastaliq Urdu tokenizer directly on Ganjina and benchmarks it against multilingual tokenizers.
@@ -160,6 +162,7 @@ python3 -B Context/Pipelines/curation.py --source json --input-path Context/Samp
     │   ├── normalizer.py
     │   ├── qualityv3.py
     │   ├── splitsv3.py
+    │   ├── scrubv3.py
     │   ├── curation.py
     │   ├── webstream.py
     │   ├── benchmark.py
