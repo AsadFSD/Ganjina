@@ -1,0 +1,285 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{natbib}
+\usepackage{hyperref}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue,
+    citecolor=blue,
+    urlcolor=blue
+}
+
+\title{Ganjina-Urdu and Bayaan: A Canonical Nastaliq Pretraining Corpus and Open Bilingual Urdu-English Language Models}
+
+\author{
+    Asad (Asadbuilds) \\
+    \texttt{https://github.com/AsadFSD/Ganjina} \\
+    \texttt{https://huggingface.co/Asadbuilds}
+}
+
+\date{December 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Urdu (\texttt{urd\_Arab}), spoken by over 230 million people worldwide, remains significantly underrepresented in open-weight large language models (LLMs) and large-scale pretraining corpora. Existing web-derived Urdu datasets frequently suffer from Perso-Arabic codepoint inconsistency, reversed right-to-left (RTL) optical character recognition (OCR) garble, cross-source near-duplication, unredacted personally identifiable information (PII), and high subword fertility in multilingual tokenizers. We present \textbf{Ganjina-Urdu v3.0}, an open, canonically normalized Nastaliq Urdu corpus comprising \textbf{3,716,866} pretraining documents (\textbf{2,017,471,808} words; \textbf{9,576,854,372} characters; \textbf{97.05\%} permissively licensed), paired with a \textbf{1,000,000}-document \texttt{gold} subset, \textbf{500,000} English-Urdu \texttt{parallel} pairs, \textbf{148,232} \texttt{instruct} pairs, and a \textbf{5,000}-document 13-gram decontaminated \texttt{eval} benchmark. A 7-gate purity audit over 9,912 randomly sampled documents verifies \textbf{0} broken UTF-8 strings, \textbf{0.00\%} OCR garble, \textbf{0} unmasked PII hits, \textbf{0.04\%} cross-source near-duplicates, and \textbf{0.9879} mean Nastaliq script purity. A native 32,768-token Urdu BPE tokenizer trained on Ganjina reduces subword fertility by \textbf{39.92\%} compared to \texttt{Qwen2.5-0.5B}, and controlled A/B continued pretraining reduces held-out perplexity by \textbf{2.42\%}. Building on Ganjina-Urdu, we train and release the \textbf{Bayaan} family of open (\texttt{Apache-2.0}) bilingual Urdu-English models (\textbf{Bayaan-3B} and \textbf{Bayaan-4B v2}) via rank-stabilized LoRA (\texttt{rsLoRA}) continued pretraining with English replay, NEFTune supervised fine-tuning (including dedicated Urdu poetry and Mushaira tasks), and script-purity ORPO alignment. On held-out Ganjina evaluation, \textbf{Bayaan-4B v2} reduces Urdu perplexity by \textbf{42.82\%} ($10.22 \rightarrow 5.85$) and bits per byte by \textbf{24.05\%} ($1.3228 \rightarrow 1.0047$) over \texttt{Qwen3-4B-Instruct-2507}, while achieving \textbf{83.33\%} (25/30) pass rate on a 30-prompt bilingual and Mushaira stress suite (2.78$\times$ baseline), \textbf{1.0000} mean Nastaliq script purity, and \textbf{0.0\%} repetition loops, with Urdu-calibrated \texttt{imatrix} GGUF builds for local inference.
+\end{abstract}
+
+\section{Introduction}
+
+Open-weight multilingual language models have made rapid progress in high-resource languages, yet their performance in Nastaliq Urdu (\texttt{urd\_Arab}) often lags behind in script consistency, idiomatic fluency, classical literary comprehension, and structured poetry composition. Four structural bottlenecks drive this gap:
+
+\begin{enumerate}
+    \item \textbf{Codepoint Fragmentation:} Web-scraped Urdu text routinely mixes Arabic codepoints (such as Arabic Kaf \texttt{U+0643}, Arabic Yeh \texttt{U+064A}, and Arabic Heh \texttt{U+0647}) with canonical Urdu Nastaliq codepoints (\texttt{U+06A9}, \texttt{U+06CC}, \texttt{U+06C1}), inflating vocabulary fragmentation and causing mixed-script output drift.
+    \item \textbf{OCR Corruption in Digitized Books:} Public-domain book archives frequently contain severe OCR artifacts, including reversed RTL character order and fragmented single-letter lines, which degrade language model perplexity and generation coherence when mixed into pretraining.
+    \item \textbf{Duplication, Boilerplate, and Privacy Leakage:} Multi-source web aggregations (\textit{e.g.}, CommonCrawl derivatives) often contain cross-source near-duplicates, navigation/cookie boilerplate, and unmasked phone numbers, email addresses, and national identity numbers (CNICs).
+    \item \textbf{Lack of Post-Training Alignment for Urdu Idiom and Poetry:} Standard multilingual instruction tuning rarely covers Urdu literary norms, balanced two-line couplet (\textit{sher}) formatting, \textit{radif}/\textit{qafiya} consistency, or interactive \textit{Mushaira} and \textit{Bait-Bazi} turns, leading small open models to collapse into prose or degenerate repetition loops.
+\end{enumerate}
+
+To address these challenges end to end, we release both an open data standard and a downstream model family:
+\begin{itemize}
+    \item \textbf{Ganjina-Urdu v3.0}\footnote{\url{https://huggingface.co/datasets/Asadbuilds/GanjinaUrdu}, DOI: \url{https://doi.org/10.5281/zenodo.25624359}}: A 3.71M-document (2.02B-word) multi-tier Nastaliq Urdu corpus with deterministic script normalization, vectorized 64-permutation MinHash LSH deduplication, 13-gram benchmark decontamination, PII redaction, full-corpus OCR scrubbing, and ready-to-use \texttt{gold}, \texttt{parallel}, \texttt{instruct}, and \texttt{eval} splits.
+    \item \textbf{Native Nastaliq BPE Tokenizer & Controlled A/B Validation}: A 32,768-vocab Byte-Level BPE tokenizer achieving 1.6268 tokens per Urdu word (39.92\% lower fertility than Qwen2.5) and a controlled 300-step A/B continued pretraining study isolating the benefit of Ganjina curation over raw web Urdu.
+    \item \textbf{Bayaan-3B and Bayaan-4B v2}\footnote{\url{https://huggingface.co/Asadbuilds/Bayaan-4B} and \url{https://huggingface.co/Asadbuilds/Bayaan-4B-GGUF}}: Open (\texttt{Apache-2.0}) bilingual Urdu-English models combining \texttt{rsLoRA} continued pretraining with 15\% English replay, 45k-example NEFTune SFT (including dedicated Mushaira and poetry tasks), and 6k-pair script-purity and poetry-aware ORPO alignment, exported as Urdu-calibrated \texttt{imatrix} GGUF weights.
+\end{itemize}
+
+\section{Related Work}
+
+Large-scale multilingual web corpora such as FineWeb-2 \citep{penedo2025fineweb2}, HPLT \citep{aulamo2023hplt}, MADLAD-400 \citep{kudugunta2023madlad}, CulturaX \citep{nguyen2023culturax}, and Sangraha \citep{khan2024sangraha} provide valuable raw Urdu web text, but aggregate heterogeneous encodings and do not enforce Nastaliq codepoint canonicalization, cross-source Urdu MinHash deduplication, or Urdu-specific OCR scrubbing. On the instruction and evaluation side, the Aya dataset \citep{singh2024aya} provides human-curated multilingual prompts, while FLORES+ \citep{nllb2022flores} and Belebele \citep{bandarkar2024belebele} serve as standard translation and reading comprehension benchmarks. Our model training pipeline builds on parameter-efficient adaptation via LoRA \citep{hu2022lora} and rank-stabilized LoRA (\texttt{rsLoRA}) \citep{kalajdzievski2023rslora}, noisy-embedding instruction tuning (NEFTune) \citep{jain2024neftune}, and Odds Ratio Preference Optimization (ORPO) \citep{hong2024orpo} atop the Qwen2.5 \citep{qwen2025qwen25} and Qwen3 \citep{qwen2025qwen3} open-weight architectures, with local deployment via \texttt{llama.cpp} \citep{gerganov2024llamacpp}.
+
+\section{Ganjina-Urdu v3.0 Corpus and Normalization Standard}
+
+\subsection{Canonical Nastaliq Script Normalization}
+
+Every document entering Ganjina-Urdu passes through a deterministic normalization pipeline (\texttt{normalizer.py}). First, invisible formatting noise (BOM, soft hyphens, stray directional marks, and ZWJ) is stripped while preserving valid inner-word ZWNJ (\texttt{U+200C}) morpheme boundaries. Second, Perso-Arabic codepoint variants are mapped to canonical Urdu Nastaliq Unicode points (Table~\ref{tab:charmap}), while strictly preserving Urdu-distinctive characters such as Bari Yeh (\texttt{U+06D2}) and aspirated Do-Chashmee Heh (\texttt{U+06BE}).
+
+\begin{table}[h]
+\centering
+\caption{Canonical Nastaliq Urdu codepoint normalization mapping in Ganjina v3.0.}
+\label{tab:charmap}
+\begin{tabular}{lllc}
+\toprule
+\textbf{Source Character} & \textbf{Codepoint} & \textbf{Canonical Urdu Target} & \textbf{Codepoint} \\
+\midrule
+Arabic Kaf / Swash Kaf & \texttt{U+0643}, \texttt{U+06AA} & Urdu Keheh & \texttt{U+06A9} \\
+Arabic Yeh / Alef Maksura & \texttt{U+064A}, \texttt{U+0649} & Urdu Yeh & \texttt{U+06CC} \\
+Arabic Heh / Ae & \texttt{U+0647}, \texttt{U+06D5} & Urdu Gol Heh & \texttt{U+06C1} \\
+Arabic Teh Marbuta & \texttt{U+0629} & Urdu Teh Marbuta Goal & \texttt{U+06C3} \\
+Heh with Yeh Above & \texttt{U+06C0} & Urdu Heh Goal with Hamza & \texttt{U+06C2} \\
+Arabic-Indic Digits (0--9) & \texttt{U+0660}--\texttt{U+0669} & Eastern Arabic-Indic Urdu Digits & \texttt{U+06F0}--\texttt{U+06F9} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Multi-Tier Architecture and Specialized Splits}
+
+Ganjina-Urdu v3.0 organizes data into three pretraining tiers and four downstream splits (Table~\ref{tab:splits}). Table~\ref{tab:versions} summarizes the progression from v1.0 to v3.0.
+
+\begin{table}[h]
+\centering
+\caption{Dataset configurations in \texttt{Asadbuilds/GanjinaUrdu} (v3.0.0).}
+\label{tab:splits}
+\begin{tabular}{lrl}
+\toprule
+\textbf{Config Name} & \textbf{Rows / Docs} & \textbf{Scope and Composition} \\
+\midrule
+\texttt{default} (\texttt{train}) & 3,716,866 & Full 3-tier pretraining corpus (2.02B words, 9.58B chars, 97.05\% permissive) \\
+\texttt{heritage} (Tier 1) & 22,034 & Human-typed classical literature, Wikisource books, poetry, CC0 idioms \\
+\texttt{knowledge} (Tier 2) & 87,676 & Cleaned Urdu Wikipedia articles and Wikibooks chapters (stubs stripped) \\
+\texttt{web\_refined} (Tier 3) & 3,607,156 & Filtered, MinHash-deduped FineWeb-2, HPLT 2/3, Sangraha, MADLAD-400 \\
+\midrule
+\texttt{gold} & 1,000,000 & Top-scored subset ($\text{quality\_score} \ge 4$, $\text{script\_purity} \ge 0.95$) \\
+\texttt{parallel} & 500,000 & 13-gram decontaminated English-Urdu parallel sentence pairs \\
+\texttt{instruct} & 148,232 & Canonical Urdu instruction-response pairs for SFT \\
+\texttt{eval} (\texttt{test}) & 5,000 & 13-gram decontaminated held-out evaluation benchmark \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Evolution of Ganjina-Urdu across major releases.}
+\label{tab:versions}
+\begin{tabular}{llll}
+\toprule
+\textbf{Feature} & \textbf{v1.0} & \textbf{v2.5} & \textbf{v3.0} \\
+\midrule
+Pretrain Documents & $\sim$100,000 & 1,672,598 & \textbf{3,716,866} \\
+Total Words & $\sim$45M & 894,537,305 & \textbf{2,017,471,808 (2.02B)} \\
+Permissive License Share & $\sim$85\% & 93.38\% & \textbf{97.05\% (3,607,212 docs)} \\
+Gold Subset & None & 250,000 docs & \textbf{1,000,000 docs} \\
+Instruct / Parallel / Eval Splits & None & None & \textbf{148,232 / 500,000 / 5,000} \\
+Deduplication & Exact SHA-256 & Exact + Prefix & \textbf{Exact + Prefix + MinHash LSH (0.04\%)} \\
+OCR Garble Rate & Unaudited & Legacy Archive OCR & \textbf{0.00\% (Full-Corpus Scrub)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Deduplication, Decontamination, PII Redaction, and OCR Scrubbing}
+
+To ensure high signal-to-noise ratio and safe public release, Ganjina v3.0 applies five filtering and cleaning stages:
+\begin{enumerate}
+    \item \textbf{Boilerplate & Language Purity Gate:} Repeated navigation, cookie, and template paragraphs are stripped, and documents are filtered by Nastaliq script purity and Urdu function-word density to reject Arabic, Persian, and regional-script leakage.
+    \item \textbf{Vectorized MinHash LSH Deduplication:} Cross-source near-duplicates are removed using a 64-permutation MinHash Locality-Sensitive Hashing index alongside exact SHA-256 hashing on diacritic-stripped normalized text.
+    \item \textbf{13-Gram Benchmark Decontamination:} All training splits (\texttt{gold}, \texttt{instruct}, \texttt{parallel}, and pretrain tiers) are checked against 13-gram word hashes extracted from Belebele (\texttt{urd\_Arab}), FLORES+, and the 5,000-document \texttt{eval} split.
+    \item \textbf{PII Redaction:} Regular-expression redactors mask email addresses, Pakistani and international phone numbers, CNIC identifiers, and IPv4 addresses with typed placeholders (\texttt{[EMAIL]}, \texttt{[PHONE]}, \texttt{[CNIC]}, \texttt{[IP]}), while preserving historical dates and years.
+    \item \textbf{Full-Corpus OCR Scrub:} During v3.0 auditing, we identified severe reversed-RTL and single-letter OCR garble in legacy Archive.org public-domain book shards. We removed those shards and executed a full-corpus OCR and script-purity scrub (\texttt{scrubv3.py}) across every Hugging Face parquet shard. Empirically, this single intervention reduced baseline \texttt{Qwen3-4B-Instruct-2507} perplexity on Ganjina \texttt{heritage}/\texttt{knowledge} evaluation samples from \textbf{74.02} (pre-scrub) to \textbf{10.22} (post-scrub).
+\end{enumerate}
+
+\section{Corpus Verification, Native Tokenizer, and Controlled A/B Study}
+
+\subsection{7-Gate Purity Audit}
+
+We audited 9,912 randomly sampled documents across all three pretraining tiers in the published v3.0.0 corpus (Table~\ref{tab:audit}). All seven quality gates passed with zero broken UTF-8 sequences, 0.00\% OCR garble, and zero unmasked PII hits.
+
+\begin{table}[h]
+\centering
+\caption{7-Gate Purity Audit across 9,912 randomly sampled Ganjina-Urdu v3.0 documents.}
+\label{tab:audit}
+\begin{tabular}{lr}
+\toprule
+\textbf{Audit Gate / Metric} & \textbf{Measured Result} \\
+\midrule
+Audited Sample Size & 9,912 documents \\
+Mean Nastaliq Script Purity & 0.9879 \\
+Broken UTF-8 Documents & 0 \\
+OCR Garble Rate & 0.00\% \\
+Unmasked PII Hits (\texttt{[EMAIL]}, \texttt{[PHONE]}, \texttt{[CNIC]}, \texttt{[IP]}) & 0 \\
+Cross-Source Near-Duplicate Rate & 0.04\% \\
+Repetitive Boilerplate Rate & 0.26\% \\
+\midrule
+Domain Breakdown & \multicolumn{1}{p{7.5cm}}{\raggedleft \texttt{news} (3,584), \texttt{web\_general} (3,016), \texttt{encyclopedia} (1,281), \texttt{religion\_culture} (646), \texttt{dialogue} (637), \texttt{education\_stem} (415), \texttt{literature} (333)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Native 32k Nastaliq BPE Tokenizer and Controlled A/B CPT}
+
+We trained a native 32,768-vocabulary Byte-Level BPE tokenizer (\texttt{Ganjina-Urdu-BPE-32768}) on 500,000 Ganjina v3.0 documents and benchmarked it on 2,000 held-out documents (773,107 words; 2,981,578 characters). As shown in Table~\ref{tab:tok}, the native tokenizer cuts Urdu token fertility by \textbf{39.92\%} (from 2.7077 to 1.6268 tokens/word).
+
+\begin{table}[h]
+\centering
+\caption{Subword fertility on 2,000 Ganjina v3.0 documents (773,107 words).}
+\label{tab:tok}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Tokenizer} & \textbf{Tokens / Word} & \textbf{Chars / Token} & \textbf{Total Tokens} \\
+\midrule
+\texttt{Qwen/Qwen2.5-0.5B} & 2.7077 & 1.4243 & 2,093,356 \\
+\texttt{Ganjina-Urdu-BPE-32768} & \textbf{1.6268} & \textbf{2.3707} & \textbf{1,257,683} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+To isolate the downstream effect of Ganjina curation, we ran a controlled A/B continued pretraining experiment on \texttt{Qwen/Qwen2.5-0.5B} for 300 steps per arm, evaluating on 200 held-out Ganjina documents (Table~\ref{tab:ab}). Ganjina curation achieved \textbf{2.42\%} lower perplexity and \textbf{0.56\%} lower bits per byte than raw web Urdu within 300 steps.
+
+\begin{table}[h]
+\centering
+\caption{Controlled 300-step A/B continued pretraining on \texttt{Qwen/Qwen2.5-0.5B}.}
+\label{tab:ab}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Training Corpus} & \textbf{Mean NLL} & \textbf{Perplexity} & \textbf{Bits per Byte} \\
+\midrule
+Raw Web Urdu & 4.4014 & 81.5645 & 2.6454 \\
+Ganjina Curated Urdu & \textbf{4.3769} & \textbf{79.5928} & \textbf{2.6307} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{The Bayaan Model Family}
+
+We train two open (\texttt{Apache-2.0}) bilingual Urdu-English models on Ganjina-Urdu: \textbf{Bayaan-3B} (based on \texttt{Qwen/Qwen2.5-3B}) and our flagship \textbf{Bayaan-4B v2} (based on \texttt{Qwen/Qwen3-4B-Instruct-2507}). All models are trained in \texttt{bf16} with \texttt{sdpa} attention on a single 40 GB A100 GPU.
+
+\subsection{Three-Stage Training Pipeline for Bayaan-4B v2}
+
+\begin{enumerate}
+    \item \textbf{Stage 1: Clean Gold + English Replay CPT (400 steps, 26.21M tokens):} Using \texttt{rsLoRA} ($r=32$, $\alpha=64$, $\text{lr}=3\times 10^{-5}$, cosine decay, sequence length 2048, effective batch size 32), we train on 45,000 packed documents mixing 60\% Ganjina \texttt{gold}, 15\% \texttt{knowledge}, 10\% \texttt{heritage}, and 15\% English \texttt{fineweb-edu} replay. Keeping 15\% English replay preserves general reasoning while lowering training loss from 1.824 to 1.582 (mean token accuracy 60.0\%).
+    \item \textbf{Stage 2: Bilingual + Mushaira NEFTune SFT (900 steps, 13.88M tokens):} We fine-tune on 45,000 instruction examples ($\text{lr}=2\times 10^{-5}$, NEFTune $\alpha=5.0$) combining 38\% Ganjina \texttt{instruct}, 18\% bidirectional Ganjina \texttt{parallel} (English-to-Urdu and Urdu-to-English), 15\% Urdu poetry and Mushaira tasks, 15\% English \texttt{aya\_dataset} replay, 8\% Ganjina Q\&A, and 6\% Nastaliq script repair, reaching a final loss of 0.94--0.97 ($\sim$76\% token accuracy).
+    \item \textbf{Stage 3: Script-Purity and Poetry-Aware ORPO (200 steps):} We align on 6,000 preference pairs ($\text{lr}=1\times 10^{-5}$): 75\% general instruction pairs and 25\% poetry pairs. Rejected responses are constructed by reversing canonical Nastaliq codepoints back to Arabic variants and injecting line-level repetition loops. Stage 3 reaches 100\% reward accuracy with a 0.3286 reward margin.
+\end{enumerate}
+
+\subsection{Mushaira and Urdu Poetry Specialization}
+
+To give Bayaan-4B v2 a distinct edge in classical and creative Urdu, we extract multi-couplet poems from Ganjina \texttt{heritage} and synthesize three structured SFT tasks under a dedicated Mushaira system prompt: (a) \textit{Misra} completion (completing a couplet and extending the ghazal in matching meter and rhyme), (b) interactive \textit{Mushaira / Bait-Bazi} turns (responding to an opening \textit{matla} with matching couplets), and (c) themed ghazal/nazm composition. Coupled with poetry-specific ORPO negatives and baked generation defaults (\texttt{repetition\_penalty=1.18}, \texttt{no\_repeat\_ngram\_size=5}, dual stop tokens \texttt{EOS} and \texttt{<|im\_end|>}), this eliminates the verse-repetition loops observed in early 3B prototypes.
+
+\subsection{Urdu-Calibrated \texttt{imatrix} GGUF Quantization}
+
+For offline laptop and edge deployment, we compute a 100-chunk importance matrix (\texttt{imatrix}) over a balanced calibration set (35\% \texttt{heritage}, 35\% \texttt{knowledge}, 30\% English) using \texttt{llama.cpp} before quantizing \textbf{Bayaan-4B v2} into \texttt{IQ4\_XS} (2.27 GB), \texttt{Q4\_K\_M} (2.50 GB), \texttt{Q5\_K\_M} (2.89 GB), and \texttt{Q8\_0} (4.28 GB), packaged with a ready-to-run Ollama \texttt{Modelfile}.
+
+\section{Experimental Results}
+
+We evaluate each model on held-out Ganjina documents (perplexity and bits per byte), Belebele Urdu (\texttt{urd\_Arab}) multiple-choice reading comprehension, and a generation stress suite checking clean \texttt{EOS} termination, zero broken UTF-8 bytes, zero 4-gram/line loops, and Nastaliq script purity. For \textbf{Bayaan-4B v2}, we expand the stress suite from 25 to 30 prompts by adding 5 Urdu poetry and Mushaira tasks (themed ghazal, \textit{misra} completion, Mushaira turn, \textit{tashreeh}, and couplet polishing) and expand Belebele to 300 questions.
+
+\begin{table}[h]
+\centering
+\caption{Bayaan-4B v2 vs.\ \texttt{Qwen3-4B-Instruct-2507} on Ganjina v3.0 (150 docs, 300 Belebele questions, 30-prompt Stress + Mushaira suite).}
+\label{tab:bayaan4b}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Metric} & \textbf{Qwen3-4B-Instruct-2507} & \textbf{Bayaan-4B v2} & \textbf{Change} \\
+\midrule
+Urdu Perplexity (150 docs) & 10.22 & \textbf{5.85} & \textbf{-42.82\%} \\
+Bits per Byte (BPB) & 1.3228 & \textbf{1.0047} & \textbf{-24.05\%} \\
+30-Prompt Stress + Mushaira Pass Rate & 30.0\% (9/30) & \textbf{83.33\% (25/30)} & \textbf{2.78$\times$} \\
+Clean EOS Stop Rate & 30.0\% & \textbf{83.33\%} & \textbf{2.78$\times$} \\
+Mean Urdu Script Purity & 0.9932 & \textbf{1.0000} & \textbf{+0.0068} \\
+Loop Rate & 0.0\% & \textbf{0.0\%} & Clean \\
+Broken UTF-8 Count & 0 & \textbf{0} & Clean \\
+Belebele Urdu (300q) & \textbf{38.67\%} & 37.33\% & -1.34\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\caption{Comparison across Bayaan model generations (v1 on Ganjina v2.5 vs.\ v2 on Ganjina v3.0).}
+\label{tab:generations}
+\begin{tabular}{lrrr}
+\toprule
+\textbf{Metric} & \textbf{Bayaan-3B} & \textbf{Bayaan-4B v1} & \textbf{Bayaan-4B v2} \\
+\midrule
+Base Model & Qwen2.5-3B & Qwen3-4B-Instruct & Qwen3-4B-Instruct \\
+Perplexity Reduction vs.\ Base & -39.27\% & -38.23\% & \textbf{-42.82\%} \\
+BPB Reduction vs.\ Base & -11.68\% & -11.19\% & \textbf{-24.05\%} \\
+Stress Suite Pass Rate & 32.0\% (8/25) & 76.0\% (19/25) & \textbf{83.33\% (25/30)} \\
+Clean EOS Stop Rate & 40.0\% & 80.0\% & \textbf{83.33\%} \\
+Mean Urdu Script Purity & 0.9392 & 0.9948 & \textbf{1.0000} \\
+Loop Rate & 20.0\% & 0.0\% & \textbf{0.0\%} \\
+Belebele Urdu Accuracy & 35.0\% (200q) & 36.5\% (200q) & \textbf{37.33\% (300q)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Three findings stand out from Tables~\ref{tab:bayaan4b} and~\ref{tab:generations}:
+\begin{enumerate}
+    \item \textbf{Substantial Fluency Gains:} Bayaan-4B v2 cuts Urdu perplexity by \textbf{42.82\%} and bits per byte by \textbf{24.05\%} relative to \texttt{Qwen3-4B-Instruct-2507}, outperforming both Bayaan-3B and Bayaan-4B v1.
+    \item \textbf{Clean Stopping and Perfect Script Purity:} While the base \texttt{Qwen3-4B-Instruct-2507} model passes only 30.0\% of the 30-prompt suite (often hitting token limits or drifting from task constraints), Bayaan-4B v2 passes \textbf{83.33\%} with \textbf{1.0000} Nastaliq script purity and \textbf{0.0\%} loops.
+    \item \textbf{Data Scrubbing + Replay Synergy:} Raising English replay to 15\% in Stage 1 and training on Ganjina v3.0 improved Belebele accuracy from 36.5\% (v1) to 37.33\% (v2), narrowing the gap to the unadapted base model (-1.34\%) while delivering major gains in Urdu generation.
+\end{enumerate}
+
+\section{Limitations, Ethics, and Reproducibility}
+
+\textbf{Limitations:} At 4B parameters using LoRA adapters over Qwen3's existing multilingual vocabulary (2.9168 tokens/word in Urdu), Bayaan-4B v2 remains slightly below the base model on Belebele multiple-choice comprehension (37.33\% vs.\ 38.67\%), and poetry meter (\textit{behr}) is learned implicitly from classical examples rather than enforced by a formal prosody verifier. Training a 4B--8B model from scratch or with vocabulary expansion using \texttt{Ganjina-Urdu-BPE-32768} (1.6268 tokens/word) is a promising direction for future work.
+
+\textbf{Licensing and Safety:} All code, normalization scripts, training recipes, and Bayaan model weights are released under \texttt{Apache-2.0}. Every row in \texttt{Ganjina-Urdu v3.0} carries its upstream \texttt{license} metadata and \texttt{is\_permissive} flag (97.05\% permissive), and all web-derived text undergoes automated PII redaction with zero unmasked hits detected in our 9,912-document audit.
+
+\section{Conclusion}
+
+We introduced \textbf{Ganjina-Urdu v3.0}, a 3.71M-document (2.02B-word) canonically normalized Nastaliq Urdu corpus with verified zero OCR garble and zero unmasked PII, alongside a native 32k Urdu BPE tokenizer and the \textbf{Bayaan} family of open bilingual Urdu-English models. By combining clean Ganjina v3.0 data curation, English-replay \texttt{rsLoRA} continued pretraining, Mushaira-aware NEFTune SFT, and script-purity ORPO, \textbf{Bayaan-4B v2} achieves 42.82\% lower Urdu perplexity, 83.33\% stress-suite pass rate, and 1.0000 Nastaliq script purity while running locally via Urdu-calibrated \texttt{imatrix} GGUF weights.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\end{document}

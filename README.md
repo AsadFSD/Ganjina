@@ -4,6 +4,8 @@
 
 - **GitHub Repository:** https://github.com/AsadFSD/Ganjina
 - **Hugging Face Dataset:** https://huggingface.co/datasets/Asadbuilds/GanjinaUrdu
+- **Zenodo DOI:** https://doi.org/10.5281/zenodo.25624359
+- **Technical Paper:** [paper/main.tex](paper/main.tex)
 - **Live Corpus Size:** `3,716,866` pretrain documents / `2,017,471,808` words (`2.02B`) / `9,576,854,372` characters (`9.58B`) (`97.05%` permissive, `0.9883` mean script purity), plus `1,000,000` `gold`, `500,000` `parallel`, `148,232` `instruct`, and `5,000` `eval` splits
 - **Pipeline Version:** `3.0.0`
 
@@ -87,7 +89,7 @@ Continued pretraining on `Qwen/Qwen2.5-0.5B` (`300` steps per arm, evaluated on 
 
 ### Proven Downstream Models
 
-- **[`Asadbuilds/Bayaan-4B`](https://huggingface.co/Asadbuilds/Bayaan-4B)** (`Qwen3-4B-Instruct-2507` base): **-38.23% Urdu perplexity** (`74.02 -> 45.72`), **-11.19% BPB**, **76.0% stress-suite pass rate** (2.1x baseline), **80.0% clean EOS stop rate**, **0.0% loop rate**, **99.48% Nastaliq script purity** ([GGUF](https://huggingface.co/Asadbuilds/Bayaan-4B-GGUF)).
+- **[`Asadbuilds/Bayaan-4B`](https://huggingface.co/Asadbuilds/Bayaan-4B)** (`Qwen3-4B-Instruct-2507` base, v2 on Ganjina v3.0): **-42.82% Urdu perplexity** (`10.22 -> 5.85`), **-24.05% BPB** (`1.3228 -> 1.0047`), **83.33% (`25/30`) stress + Mushaira pass rate** (`2.78x` baseline), **83.33% clean EOS stop rate**, **0.0% loop rate**, **1.0000 Nastaliq script purity** ([GGUF](https://huggingface.co/Asadbuilds/Bayaan-4B-GGUF)).
 - **[`Asadbuilds/Bayaan-3B`](https://huggingface.co/Asadbuilds/Bayaan-3B)** (`Qwen2.5-3B` base): **-39.27% Urdu perplexity** (`71.49 -> 43.42`), **-11.68% BPB**, **+2.5% Belebele Urdu** ([GGUF](https://huggingface.co/Asadbuilds/Bayaan-3B-GGUF)).
 
 ---
@@ -189,6 +191,7 @@ python3 -B Context/Pipelines/curation.py --source json --input-path Context/Samp
   title  = {Ganjina-Urdu: A Cleaned Multi-Tier Urdu Text Dataset},
   author = {Asad (Asadbuilds)},
   year   = {2026},
+  doi    = {10.5281/zenodo.25624359},
   url    = {https://huggingface.co/datasets/Asadbuilds/GanjinaUrdu}
 }
 ```
